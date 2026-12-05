@@ -32,7 +32,7 @@ $ps1 = Join-Path $root 'ScreenCycle.ps1'
 # --- the one file people click
 $appName = Split-Path -Leaf $root
 $cmd = "@echo off`r`n" +
-       "rem ScreenCycle - created by Luka LAURENT. Opens the launch / set-up window.`r`n" +
+       "rem ScreenCycle - created by NovaFox. Opens the launch / set-up window.`r`n" +
        "start `"`" `"%SystemRoot%\System32\conhost.exe`" --headless `"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`" " +
        "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"%~dp0$appName\ScreenCycle.ps1`" --welcome`r`n"
 [IO.File]::WriteAllText((Join-Path (Split-Path -Parent $root) 'ScreenCycle.cmd'), $cmd)

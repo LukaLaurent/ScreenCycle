@@ -94,7 +94,7 @@ namespace ScreenCycle
             Panel line = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = UiKit.Border };
             Label credit = new Label
             {
-                Text = "Created by Luka LAURENT", ForeColor = UiKit.Muted, Font = UiKit.Small,
+                Text = "Created by NovaFox", ForeColor = UiKit.Muted, Font = UiKit.Small,
                 AutoSize = true, Location = new Point(26, 24)
             };
             FlowLayoutPanel buttons = new FlowLayoutPanel

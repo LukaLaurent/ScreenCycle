@@ -1,4 +1,4 @@
-# ScreenCycle - created by Luka LAURENT.
+# ScreenCycle - created by NovaFox.
 # The whole program is in this file: Windows PowerShell compiles it in memory at start-up, so it runs even on PCs
 # where Smart App Control blocks unsigned .exe files.
 #

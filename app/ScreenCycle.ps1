@@ -1,4 +1,4 @@
-﻿# ScreenCycle - created by Luka LAURENT.
+﻿# ScreenCycle - created by NovaFox.
 # The whole program is in this file: Windows PowerShell compiles it in memory at start-up, so it runs even on PCs
 # where Smart App Control blocks unsigned .exe files.
 #
@@ -2745,8 +2745,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("ScreenCycle")]
 [assembly: AssemblyDescription("Rotates apps and websites on a display screen")]
 [assembly: AssemblyProduct("ScreenCycle")]
-[assembly: AssemblyCopyright("Copyright © 2026 Luka LAURENT")]
-[assembly: AssemblyCompany("Luka LAURENT")]
+[assembly: AssemblyCopyright("Copyright © 2026 NovaFox")]
+[assembly: AssemblyCompany("NovaFox")]
 [assembly: AssemblyVersion("1.1.0.0")]
 [assembly: AssemblyFileVersion("1.1.0.0")]
 
@@ -4122,7 +4122,7 @@ namespace ScreenCycle
             name.Margin = new Padding(0, 12, 0, 4);
             st.Controls.Add(name);
             st.Controls.Add(UiKit.Hint("Turns any Windows PC into a display screen: apps, documents and websites take turns on screen."));
-            Label by = UiKit.Label("Created by Luka LAURENT");
+            Label by = UiKit.Label("Created by NovaFox");
             by.Font = UiKit.Bold;
             by.ForeColor = IconFactory.Accent;
             by.Margin = new Padding(0, 8, 0, 0);
@@ -5360,7 +5360,7 @@ namespace ScreenCycle
             Panel line = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = UiKit.Border };
             Label credit = new Label
             {
-                Text = "Created by Luka LAURENT", ForeColor = UiKit.Muted, Font = UiKit.Small,
+                Text = "Created by NovaFox", ForeColor = UiKit.Muted, Font = UiKit.Small,
                 AutoSize = true, Location = new Point(26, 24)
             };
             FlowLayoutPanel buttons = new FlowLayoutPanel

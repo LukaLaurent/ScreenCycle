@@ -8,8 +8,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("ScreenCycle")]
 [assembly: AssemblyDescription("Rotates apps and websites on a display screen")]
 [assembly: AssemblyProduct("ScreenCycle")]
-[assembly: AssemblyCopyright("Copyright © 2026 Luka LAURENT")]
-[assembly: AssemblyCompany("Luka LAURENT")]
+[assembly: AssemblyCopyright("Copyright © 2026 NovaFox")]
+[assembly: AssemblyCompany("NovaFox")]
 [assembly: AssemblyVersion("1.1.0.0")]
 [assembly: AssemblyFileVersion("1.1.0.0")]
 

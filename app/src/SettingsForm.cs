@@ -394,7 +394,7 @@ namespace ScreenCycle
             name.Margin = new Padding(0, 12, 0, 4);
             st.Controls.Add(name);
             st.Controls.Add(UiKit.Hint("Turns any Windows PC into a display screen: apps, documents and websites take turns on screen."));
-            Label by = UiKit.Label("Created by Luka LAURENT");
+            Label by = UiKit.Label("Created by NovaFox");
             by.Font = UiKit.Bold;
             by.ForeColor = IconFactory.Accent;
             by.Margin = new Padding(0, 8, 0, 0);
