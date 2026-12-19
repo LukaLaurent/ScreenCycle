@@ -5951,6 +5951,7 @@ namespace ScreenCycle
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hWnd, string app, string idList);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hWnd, int attr, ref int value, int size);
         [DllImport("user32.dll")] public static extern short GetKeyState(int key);
+        [DllImport("dwmapi.dll")] public static extern int DwmFlush();
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
         [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
@@ -6050,6 +6051,16 @@ namespace ScreenCycle
                 alpha = value;
                 if (IsHandleCreated) SetLayeredWindowAttributes(Handle, 0, alpha, LWA_ALPHA);
             }
+        }
+
+        public void ShowReady(byte alpha)
+        {
+            Alpha = 0;
+            ShowNoActivate();
+            Invalidate();
+            Update();
+            try { Native.DwmFlush(); } catch { }
+            Alpha = alpha;
         }
 
         public void ShowNoActivate()
@@ -6908,8 +6919,7 @@ namespace ScreenCycle
                 {
                     overlay.SetSplash(L.T("spPreparing"), "");
                     overlay.Place(b);
-                    overlay.Alpha = 0;
-                    overlay.ShowNoActivate();
+                    overlay.ShowReady(0);
                     overlayUp = true;
                     await overlay.AnimateAlpha(0, 255, 350);
                 }
@@ -6978,16 +6988,14 @@ namespace ScreenCycle
             if (kind == TransitionKind.FadeThroughBlack && !forceFreeze)
             {
                 overlay.SetBlack();
-                overlay.Alpha = 0;
-                overlay.ShowNoActivate();
+                overlay.ShowReady(0);
                 overlayUp = true;
                 await overlay.AnimateAlpha(0, 255, ms / 2);
             }
             else
             {
                 overlay.CaptureScreen(b);
-                overlay.Alpha = 255;
-                overlay.ShowNoActivate();
+                overlay.ShowReady(255);
                 overlayUp = true;
             }
         }

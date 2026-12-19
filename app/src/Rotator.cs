@@ -296,8 +296,7 @@ namespace ScreenCycle
                 {
                     overlay.SetSplash(L.T("spPreparing"), "");
                     overlay.Place(b);
-                    overlay.Alpha = 0;
-                    overlay.ShowNoActivate();
+                    overlay.ShowReady(0);
                     overlayUp = true;
                     await overlay.AnimateAlpha(0, 255, 350);
                 }
@@ -366,16 +365,14 @@ namespace ScreenCycle
             if (kind == TransitionKind.FadeThroughBlack && !forceFreeze)
             {
                 overlay.SetBlack();
-                overlay.Alpha = 0;
-                overlay.ShowNoActivate();
+                overlay.ShowReady(0);
                 overlayUp = true;
                 await overlay.AnimateAlpha(0, 255, ms / 2);
             }
             else
             {
                 overlay.CaptureScreen(b);
-                overlay.Alpha = 255;
-                overlay.ShowNoActivate();
+                overlay.ShowReady(255);
                 overlayUp = true;
             }
         }

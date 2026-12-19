@@ -54,6 +54,16 @@ namespace ScreenCycle
             }
         }
 
+        public void ShowReady(byte alpha)
+        {
+            Alpha = 0;
+            ShowNoActivate();
+            Invalidate();
+            Update();
+            try { Native.DwmFlush(); } catch { }
+            Alpha = alpha;
+        }
+
         public void ShowNoActivate()
         {
             if (!Visible)
