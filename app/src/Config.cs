@@ -266,7 +266,7 @@ namespace ScreenCycle
         private static IEnumerable<string> LegacyPaths()
         {
             yield return Path.Combine(Program.AppDir, "ScreenCycle.config.xml");
-            if (!Program.Test) yield return Path.Combine(Program.LocalDir, "config.xml");
+            if (!Program.Test) yield return Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ScreenCycle"), "config.xml");
         }
 
         public void Save()

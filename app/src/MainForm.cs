@@ -741,7 +741,8 @@ namespace ScreenCycle
             desk.Changed += delegate { Install.SetShortcut(true, desk.Checked); };
             Toggle menu = new Toggle(sc, File.Exists(Install.StartMenuPath));
             menu.Changed += delegate { Install.SetShortcut(false, menu.Checked); };
-            y = Section(s, y, width, L.T("secShortcuts"),
+            if (Program.Packaged) y = Section(s, y, width, L.T("secShortcuts"), new RowSpec(L.T("wDesktop"), null, desk));
+            else y = Section(s, y, width, L.T("secShortcuts"),
                 new RowSpec(L.T("wDesktop"), null, desk),
                 new RowSpec(L.T("wStartMenu"), null, menu));
 
@@ -769,7 +770,10 @@ namespace ScreenCycle
                 installTitle = L.T("installTitle");
                 installHint = L.T("installHint");
             }
-            y = Section(s, y, width, L.T("secFiles"),
+            if (Program.Packaged) y = Section(s, y, width, L.T("secFiles"),
+                new RowSpec(L.T("settingsFile"), L.T("settingsFileHint"), files),
+                new RowSpec(L.T("logs"), L.T("logsHint"), logs));
+            else y = Section(s, y, width, L.T("secFiles"),
                 new RowSpec(L.T("settingsFile"), L.T("settingsFileHint"), files),
                 new RowSpec(L.T("logs"), L.T("logsHint"), logs),
                 new RowSpec(installTitle, installHint, installButton));

@@ -788,7 +788,7 @@ namespace ScreenCycle
         private static IEnumerable<string> LegacyPaths()
         {
             yield return Path.Combine(Program.AppDir, "ScreenCycle.config.xml");
-            if (!Program.Test) yield return Path.Combine(Program.LocalDir, "config.xml");
+            if (!Program.Test) yield return Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ScreenCycle"), "config.xml");
         }
 
         public void Save()
@@ -3002,17 +3002,49 @@ namespace ScreenCycle
             {
                 object sc = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
                 Type st = sc.GetType();
-                st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { Program.LauncherExe });
-                st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { Program.ArgsFor(script) });
-                st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { root });
+                st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { Program.Packaged ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe") : Program.LauncherExe });
+                st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { Program.Packaged ? "shell:AppsFolder\\" + Program.PackageFamily + "!ScreenCycle" : Program.ArgsFor(script) });
+                st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { Program.Packaged ? Program.DataDir : root });
                 st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "ScreenCycle" });
-                st.InvokeMember("WindowStyle", BindingFlags.SetProperty, null, sc, new object[] { 7 });
+                st.InvokeMember("WindowStyle", BindingFlags.SetProperty, null, sc, new object[] { Program.Packaged ? 1 : 7 });
                 st.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { IconPath + ",0" });
                 st.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
                 Marshal.FinalReleaseComObject(sc);
             }
             finally { Marshal.FinalReleaseComObject(shell); }
             Log.Info("Shortcut created: " + lnk);
+        }
+
+        public static void WriteStoreImages(string dir)
+        {
+            Directory.CreateDirectory(dir);
+            Tile(dir, "StoreLogo.png", 50, 50, 1f);
+            Tile(dir, "Square44x44Logo.png", 44, 44, 1f);
+            foreach (int s in new[] { 16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256 })
+            {
+                Tile(dir, "Square44x44Logo.targetsize-" + s + ".png", s, s, 1f);
+                Tile(dir, "Square44x44Logo.targetsize-" + s + "_altform-unplated.png", s, s, 1f);
+                Tile(dir, "Square44x44Logo.targetsize-" + s + "_altform-lightunplated.png", s, s, 1f);
+            }
+            Tile(dir, "SmallTile.png", 71, 71, 0.8f);
+            Tile(dir, "Square150x150Logo.png", 150, 150, 0.66f);
+            Tile(dir, "Wide310x150Logo.png", 310, 150, 0.66f);
+            Tile(dir, "LargeTile.png", 310, 310, 0.66f);
+            Tile(dir, "SplashScreen.png", 620, 300, 0.5f);
+        }
+
+        private static void Tile(string dir, string name, int w, int h, float part)
+        {
+            int s = (int)Math.Round(Math.Min(w, h) * part);
+            using (Bitmap b = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            using (Graphics g = Graphics.FromImage(b))
+            using (Bitmap icon = Icons.App(s, IconState.Running))
+            {
+                g.Clear(Color.Transparent);
+                Icons.Smooth(g);
+                g.DrawImage(icon, (w - s) / 2, (h - s) / 2, s, s);
+                b.Save(Path.Combine(dir, name), ImageFormat.Png);
+            }
         }
 
         public static void WriteAssets(string dir)
@@ -5462,7 +5494,8 @@ namespace ScreenCycle
             desk.Changed += delegate { Install.SetShortcut(true, desk.Checked); };
             Toggle menu = new Toggle(sc, File.Exists(Install.StartMenuPath));
             menu.Changed += delegate { Install.SetShortcut(false, menu.Checked); };
-            y = Section(s, y, width, L.T("secShortcuts"),
+            if (Program.Packaged) y = Section(s, y, width, L.T("secShortcuts"), new RowSpec(L.T("wDesktop"), null, desk));
+            else y = Section(s, y, width, L.T("secShortcuts"),
                 new RowSpec(L.T("wDesktop"), null, desk),
                 new RowSpec(L.T("wStartMenu"), null, menu));
 
@@ -5490,7 +5523,10 @@ namespace ScreenCycle
                 installTitle = L.T("installTitle");
                 installHint = L.T("installHint");
             }
-            y = Section(s, y, width, L.T("secFiles"),
+            if (Program.Packaged) y = Section(s, y, width, L.T("secFiles"),
+                new RowSpec(L.T("settingsFile"), L.T("settingsFileHint"), files),
+                new RowSpec(L.T("logs"), L.T("logsHint"), logs));
+            else y = Section(s, y, width, L.T("secFiles"),
                 new RowSpec(L.T("settingsFile"), L.T("settingsFileHint"), files),
                 new RowSpec(L.T("logs"), L.T("logsHint"), logs),
                 new RowSpec(installTitle, installHint, installButton));
@@ -6362,6 +6398,8 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -6386,13 +6424,29 @@ namespace ScreenCycle
         internal static string AppDir;
         internal static string Root;
         internal static Form Splash;
+        internal static bool IsExe;
+        internal static string PackageFamily;
+        internal static bool Packaged { get { return PackageFamily != null; } }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern int GetCurrentPackageFamilyName(ref uint length, StringBuilder name);
+
+        private static string FindPackage()
+        {
+            try
+            {
+                uint len = 256;
+                StringBuilder sb = new StringBuilder((int)len);
+                return GetCurrentPackageFamilyName(ref len, sb) == 0 && sb.Length > 0 ? sb.ToString() : null;
+            }
+            catch { return null; }
+        }
 
         public static string Version
         {
             get { Version v = typeof(Program).Assembly.GetName().Version; return v.Major + "." + v.Minor + "." + v.Build; }
         }
 
-        internal static string AppRoot { get { return AppDir == null ? null : Path.GetDirectoryName(AppDir); } }
+        internal static string AppRoot { get { return AppDir == null ? null : IsExe ? AppDir : Path.GetDirectoryName(AppDir); } }
         internal static string DataDir { get { return Root == null ? null : Path.Combine(Root, "data"); } }
         internal static string LogsDir { get { return Root == null ? null : Path.Combine(Root, "logs"); } }
         internal static string AssetsDir { get { return AppRoot == null ? null : Path.Combine(AppRoot, "assets"); } }
@@ -6400,7 +6454,7 @@ namespace ScreenCycle
         {
             get
             {
-                if (Test) return Path.Combine(DataDir, "local");
+                if (Test || Packaged) return Path.Combine(DataDir, "local");
                 return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ScreenCycle");
             }
         }
@@ -6413,7 +6467,7 @@ namespace ScreenCycle
                    "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"";
         }
 
-        internal static string LaunchCommand { get { return "\"" + LauncherExe + "\" " + ArgsFor(Script); } }
+        internal static string LaunchCommand { get { return IsExe ? "\"" + Script + "\"" : "\"" + LauncherExe + "\" " + ArgsFor(Script); } }
 
         internal static void OpenPath(string path)
         {
@@ -6432,13 +6486,28 @@ namespace ScreenCycle
             return null;
         }
 
+        public static int RunFromExe(string exe, string[] args)
+        {
+            IsExe = true;
+            PackageFamily = FindPackage();
+            string home = null;
+            if (PackageFamily != null) home = Path.Combine(Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages"), PackageFamily), "LocalState");
+            if (PackageFamily != null && Startup.LaunchedByTask()) { string[] b = new string[(args ?? new string[0]).Length + 1]; if (args != null) args.CopyTo(b, 0); b[b.Length - 1] = "--autostart"; args = b; }
+            return Start(exe, args, null, home);
+        }
+
         public static int RunFromScript(string scriptPath, string[] args, object splash)
+        {
+            return Start(scriptPath, args, splash, null);
+        }
+
+        private static int Start(string scriptPath, string[] args, object splash, string fixedRoot)
         {
             Script = Path.GetFullPath(scriptPath);
             AppDir = Path.GetDirectoryName(Script);
             Splash = splash as Form;
             string home = Environment.GetEnvironmentVariable("SCREENCYCLE_HOME");
-            Root = string.IsNullOrEmpty(home) ? AppRoot : home;
+            Root = fixedRoot ?? (string.IsNullOrEmpty(home) ? AppRoot : home);
             try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
             try { return Run(new List<string>(args ?? new string[0])); }
             finally { CloseSplash(); }
@@ -6451,6 +6520,8 @@ namespace ScreenCycle
             if (render >= 0 && render + 1 < a.Count) { DevTools.RenderUi(a[render + 1]); return 0; }
             int assets = a.IndexOf("--write-assets");
             if (assets >= 0 && assets + 1 < a.Count) { Install.WriteAssets(a[assets + 1]); return 0; }
+            int tiles = a.IndexOf("--store-images");
+            if (tiles >= 0 && tiles + 1 < a.Count) { Install.WriteStoreImages(a[tiles + 1]); return 0; }
             if (a.Contains("--selftest")) return DevTools.InstallTest();
 
             bool autostart = a.Contains("--autostart");
@@ -6490,7 +6561,7 @@ namespace ScreenCycle
             L.Lang = cfg.Language;
             Theme.Apply(cfg.Theme);
 
-            if (!autostart && Install.NeedsWelcome)
+            if (!autostart && !Packaged && Install.NeedsWelcome)
             {
                 CloseSplash();
                 string installed;
@@ -6583,6 +6654,7 @@ namespace ScreenCycle
 
         public static void Set(bool on)
         {
+            if (Program.Packaged) { StoreCall("Set", on); return; }
             try
             {
                 using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
@@ -6597,6 +6669,7 @@ namespace ScreenCycle
 
         public static bool IsSet()
         {
+            if (Program.Packaged) { object r = StoreCall("IsSet", null); return r is bool && (bool)r; }
             try
             {
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey))
@@ -6608,8 +6681,23 @@ namespace ScreenCycle
             catch { return false; }
         }
 
+        public static bool LaunchedByTask() { object r = StoreCall("AtStartup", null); return r is bool && (bool)r; }
+
+        private static object StoreCall(string name, object arg)
+        {
+            try
+            {
+                Type t = typeof(Program).Assembly.GetType("ScreenCycle.StoreTask");
+                if (t == null) return null;
+                MethodInfo m = t.GetMethod(name);
+                return m.Invoke(null, m.GetParameters().Length == 0 ? null : new[] { arg });
+            }
+            catch (Exception ex) { Log.Warn("Startup task: " + (ex.InnerException ?? ex).Message); return null; }
+        }
+
         public static void Remove()
         {
+            if (Program.Packaged) return;
             try
             {
                 using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
