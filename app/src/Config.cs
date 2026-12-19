@@ -194,7 +194,7 @@ namespace ScreenCycle
         public int TransitionMs = 600;
         public int DefaultDurationSeconds = 30;
 
-        public bool StartRotationOnLaunch = true;
+        public bool StartRotationOnLaunch = false;
         public bool StartWithWindows = false;
         public int StartupDelaySeconds = 10;
 

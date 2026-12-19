@@ -287,7 +287,7 @@ namespace ScreenCycle
         {
             StringBuilder sb = new StringBuilder();
             sb.Append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"512\" viewBox=\"0 0 512 512\">");
-            sb.Append("<rect width=\"512\" height=\"512\" rx=\"112.64\" fill=\"#F28C28\"/>");
+            sb.Append("<rect width=\"512\" height=\"512\" rx=\"112.64\" fill=\"#20252B\"/>");
             double cx = 256, cy = 256, r = 128, w = 48.64;
             Func<double, double> X = delegate(double a) { return cx + r * Math.Cos(a * Math.PI / 180); };
             Func<double, double> Y = delegate(double a) { return cy + r * Math.Sin(a * Math.PI / 180); };
@@ -297,7 +297,7 @@ namespace ScreenCycle
             {
                 double end = start + 125;
                 sb.Append("<path d=\"M" + X(start).ToString(f, ci) + " " + Y(start).ToString(f, ci) + " A" + r + " " + r + " 0 0 1 " + X(end).ToString(f, ci) + " " + Y(end).ToString(f, ci) +
-                          "\" fill=\"none\" stroke=\"#20252B\" stroke-width=\"" + w.ToString(f, ci) + "\" stroke-linecap=\"round\"/>");
+                          "\" fill=\"none\" stroke=\"#F28C28\" stroke-width=\"" + w.ToString(f, ci) + "\" stroke-linecap=\"round\"/>");
                 double a = end * Math.PI / 180;
                 double tx = -Math.Sin(a), ty = Math.Cos(a), nx = Math.Cos(a), ny = Math.Sin(a);
                 double len = 512 * 0.16, half = 512 * 0.13;
@@ -305,7 +305,7 @@ namespace ScreenCycle
                 double fx = px + tx * len * 0.75, fy = py + ty * len * 0.75;
                 double lx = px + nx * half - tx * len * 0.25, ly = py + ny * half - ty * len * 0.25;
                 double rx = px - nx * half - tx * len * 0.25, ry = py - ny * half - ty * len * 0.25;
-                sb.Append("<path d=\"M" + fx.ToString(f, ci) + " " + fy.ToString(f, ci) + " L" + lx.ToString(f, ci) + " " + ly.ToString(f, ci) + " L" + rx.ToString(f, ci) + " " + ry.ToString(f, ci) + " Z\" fill=\"#20252B\"/>");
+                sb.Append("<path d=\"M" + fx.ToString(f, ci) + " " + fy.ToString(f, ci) + " L" + lx.ToString(f, ci) + " " + ly.ToString(f, ci) + " L" + rx.ToString(f, ci) + " " + ry.ToString(f, ci) + " Z\" fill=\"#F28C28\"/>");
             }
             sb.Append("</svg>");
             return sb.ToString();

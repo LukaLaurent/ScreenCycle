@@ -62,7 +62,7 @@ namespace ScreenCycle
 
             if (cfg.StartWithWindows != Startup.IsSet()) Startup.Set(cfg.StartWithWindows);
 
-            if (cfg.Items.Count == 0 || openWindow)
+            if (cfg.Items.Count == 0 || openWindow || (!autostart && (!cfg.StartRotationOnLaunch || noStart)))
             {
                 invoker.BeginInvoke((Action)delegate { OpenWindow(); });
             }

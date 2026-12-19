@@ -40,19 +40,19 @@ namespace ScreenCycle
                 Smooth(g);
                 g.Clear(Color.Transparent);
                 float s = size;
-                Color back = state == IconState.Stopped ? Theme.Grey : Theme.Orange;
+                Color back = Theme.Charcoal;
                 using (GraphicsPath bg = Rounded(new RectangleF(0, 0, s, s), s * 0.22f))
                 using (SolidBrush br = new SolidBrush(back))
                     g.FillPath(br, bg);
-                DrawCycle(g, new RectangleF(0, 0, s, s), Theme.Charcoal);
+                DrawCycle(g, new RectangleF(0, 0, s, s), state == IconState.Stopped ? Theme.Grey : Theme.Orange);
                 if (state == IconState.Paused)
                 {
                     float bd = s * 0.46f;
                     RectangleF b = new RectangleF(s - bd, s - bd, bd, bd);
-                    using (SolidBrush ob = new SolidBrush(Theme.Charcoal)) g.FillEllipse(ob, b);
+                    using (SolidBrush ob = new SolidBrush(Theme.Orange)) g.FillEllipse(ob, b);
                     float bw = bd * 0.14f, bh = bd * 0.44f;
                     float bx = b.X + bd / 2f, by = b.Y + (bd - bh) / 2f;
-                    using (SolidBrush wb = new SolidBrush(Theme.OffWhite))
+                    using (SolidBrush wb = new SolidBrush(Theme.Charcoal))
                     {
                         g.FillRectangle(wb, bx - bw * 1.5f, by, bw, bh);
                         g.FillRectangle(wb, bx + bw * 0.5f, by, bw, bh);

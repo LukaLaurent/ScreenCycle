@@ -14,8 +14,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Rotates apps and websites on a display screen")]
 [assembly: AssemblyProduct("ScreenCycle")]
 [assembly: AssemblyCompany("NovaFox")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 namespace ScreenCycle
 {
