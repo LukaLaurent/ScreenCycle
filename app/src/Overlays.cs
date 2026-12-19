@@ -9,7 +9,6 @@ using System.Windows.Forms;
 
 namespace ScreenCycle
 {
-    /// <summary>Base for click-through, never-activated, topmost layered windows.</summary>
     internal class GhostForm : Form
     {
         [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
@@ -79,7 +78,6 @@ namespace ScreenCycle
             return t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;
         }
 
-        /// <summary>Animates alpha from one value to another over ms with ease-in-out.</summary>
         public async Task AnimateAlpha(byte from, byte to, int ms)
         {
             if (ms <= 0) { Alpha = to; return; }
@@ -96,7 +94,6 @@ namespace ScreenCycle
         }
     }
 
-    /// <summary>Full-monitor overlay used for transitions and the "preparing" splash.</summary>
     internal sealed class ScreenOverlay : GhostForm
     {
         private Bitmap image;
@@ -119,7 +116,6 @@ namespace ScreenCycle
                 Native.SetWindowPos(Handle, Native.HWND_TOPMOST, bounds.X, bounds.Y, bounds.Width, bounds.Height, Native.SWP_NOACTIVATE);
         }
 
-        /// <summary>Freezes the current picture of the monitor.</summary>
         public bool CaptureScreen(Rectangle bounds)
         {
             try
@@ -162,7 +158,6 @@ namespace ScreenCycle
             Invalidate();
         }
 
-        /// <summary>Shows a small "loading" badge on top of the frozen picture.</summary>
         public void SetLoadingBadge(string text)
         {
             subtitle = text ?? "";
@@ -180,7 +175,7 @@ namespace ScreenCycle
                 if (spinTimer.Enabled && subtitle.Length > 0) DrawBadge(g);
                 return;
             }
-            g.Clear(Color.Black);
+            g.Clear(splash ? Theme.Charcoal : Color.Black);
             if (!splash) return;
 
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -189,26 +184,26 @@ namespace ScreenCycle
             if (scale < 0.5f) scale = 0.5f;
             int cx = Width / 2, cy = Height / 2;
 
-            using (Bitmap logo = IconFactory.RenderLogo((int)(120 * scale), IconState.Running))
+            using (Bitmap logo = Icons.App((int)(120 * scale), IconState.Running))
                 g.DrawImage(logo, cx - logo.Width / 2, cy - logo.Height - (int)(40 * scale));
 
             DrawSpinner(g, new PointF(cx, cy + 10 * scale), 18 * scale, 3.5f * scale);
 
-            using (Font f = new Font("Segoe UI Semibold", 26 * scale, GraphicsUnit.Pixel))
-            using (Font f2 = new Font("Segoe UI", 18 * scale, GraphicsUnit.Pixel))
+            Font f = Fonts.Head(26 * scale);
+            Font f2 = Fonts.Body(18 * scale);
             using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center })
             {
-                g.DrawString(title, f, Brushes.White, new RectangleF(0, cy + 50 * scale, Width, 40 * scale), sf);
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 255, 255, 255)))
+                using (SolidBrush tb = new SolidBrush(Theme.OffWhite)) g.DrawString(title, f, tb, new RectangleF(0, cy + 50 * scale, Width, 40 * scale), sf);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(170, Theme.OffWhite)))
                     g.DrawString(subtitle, f2, b, new RectangleF(0, cy + 92 * scale, Width, 30 * scale), sf);
             }
         }
 
         private void DrawSpinner(Graphics g, PointF c, float r, float w)
         {
-            using (Pen bg = new Pen(Color.FromArgb(40, 255, 255, 255), w))
+            using (Pen bg = new Pen(Color.FromArgb(50, Theme.OffWhite), w))
                 g.DrawEllipse(bg, c.X - r, c.Y - r, r * 2, r * 2);
-            using (Pen p = new Pen(IconFactory.Accent, w))
+            using (Pen p = new Pen(Theme.Orange, w))
             {
                 p.StartCap = LineCap.Round; p.EndCap = LineCap.Round;
                 g.DrawArc(p, c.X - r, c.Y - r, r * 2, r * 2, spinnerAngle, 90);
@@ -220,16 +215,16 @@ namespace ScreenCycle
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             float scale = Math.Max(0.6f, Height / 1080f);
-            using (Font f = new Font("Segoe UI", 16 * scale, GraphicsUnit.Pixel))
+            Font f = Fonts.Body(16 * scale);
             {
                 SizeF ts = g.MeasureString(subtitle, f);
                 float h = 44 * scale, w = ts.Width + 70 * scale;
                 RectangleF box = new RectangleF((Width - w) / 2, Height - h - 40 * scale, w, h);
-                using (GraphicsPath gp = IconFactory.Rounded(box, h / 2))
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(210, 24, 24, 28)))
+                using (GraphicsPath gp = Icons.Rounded(box, h / 2))
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(225, Theme.Charcoal)))
                     g.FillPath(b, gp);
                 DrawSpinner(g, new PointF(box.X + 24 * scale, box.Y + h / 2), 8 * scale, 2.5f * scale);
-                g.DrawString(subtitle, f, Brushes.White, box.X + 44 * scale, box.Y + (h - ts.Height) / 2);
+                using (SolidBrush sb = new SolidBrush(Theme.OffWhite)) g.DrawString(subtitle, f, sb, box.X + 44 * scale, box.Y + (h - ts.Height) / 2);
             }
         }
 
@@ -244,7 +239,6 @@ namespace ScreenCycle
         }
     }
 
-    /// <summary>Small toast shown near the bottom of the screen ("Paused", "Next: ...").</summary>
     internal sealed class OsdForm : GhostForm
     {
         private string text = "";
@@ -253,7 +247,7 @@ namespace ScreenCycle
 
         public OsdForm()
         {
-            BackColor = Color.FromArgb(28, 28, 32);
+            BackColor = Theme.Charcoal;
         }
 
         public async void Flash(Rectangle monitor, string glyph, string message)
@@ -261,15 +255,15 @@ namespace ScreenCycle
             text = message ?? "";
             icon = glyph ?? "";
             float scale = Math.Max(0.75f, monitor.Height / 1080f);
+            Font f = MainFont(scale);
             using (Graphics g = CreateGraphics())
-            using (Font f = MainFont(scale))
             {
                 SizeF s = g.MeasureString(text, f);
                 int w = (int)(s.Width + (icon.Length > 0 ? 90 : 56) * scale);
                 int h = (int)(64 * scale);
                 Bounds = new Rectangle(monitor.X + (monitor.Width - w) / 2, monitor.Bottom - h - (int)(80 * scale), w, h);
             }
-            Region = new Region(IconFactory.Rounded(new RectangleF(0, 0, Width, Height), Height / 2f));
+            Region = new Region(Icons.Rounded(new RectangleF(0, 0, Width, Height), Height / 2f));
             Invalidate();
             int gen = ++hideGeneration;
             Alpha = 0;
@@ -284,7 +278,7 @@ namespace ScreenCycle
 
         private static Font MainFont(float scale)
         {
-            return new Font("Segoe UI Semibold", 20 * scale, GraphicsUnit.Pixel);
+            return Fonts.Strong(20 * scale);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -294,26 +288,25 @@ namespace ScreenCycle
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             float scale = Height / 64f;
-            using (Font f = MainFont(scale))
+            Font f = MainFont(scale);
             {
                 SizeF s = g.MeasureString(text, f);
                 float x = 28 * scale;
                 if (icon.Length > 0)
                 {
                     using (Font fi = new Font("Segoe MDL2 Assets", 18 * scale, GraphicsUnit.Pixel))
-                    using (SolidBrush b = new SolidBrush(IconFactory.Accent))
+                    using (SolidBrush b = new SolidBrush(Theme.Orange))
                     {
                         SizeF si = g.MeasureString(icon, fi);
                         g.DrawString(icon, fi, b, x, (Height - si.Height) / 2 + 1 * scale);
                     }
                     x += 34 * scale;
                 }
-                g.DrawString(text, f, Brushes.White, x, (Height - s.Height) / 2);
+                using (SolidBrush tb = new SolidBrush(Theme.OffWhite)) g.DrawString(text, f, tb, x, (Height - s.Height) / 2);
             }
         }
     }
 
-    /// <summary>Thin progress line along the bottom edge that shows how long the current item stays.</summary>
     internal sealed class ProgressStrip : GhostForm
     {
         private double progress;
@@ -347,7 +340,7 @@ namespace ScreenCycle
             e.Graphics.Clear(Color.FromArgb(20, 20, 20));
             int w = (int)Math.Round(Width * progress);
             if (w > 0)
-                using (SolidBrush b = new SolidBrush(IconFactory.Accent))
+                using (SolidBrush b = new SolidBrush(Theme.Orange))
                     e.Graphics.FillRectangle(b, 0, 0, w, Height);
         }
     }

@@ -10,24 +10,30 @@ namespace ScreenCycle
     internal sealed class TrayApp : ApplicationContext
     {
         private AppConfig cfg;
+        private readonly bool preview;
         private readonly Rotator rotator;
         private readonly HotkeyManager hotkeys;
         private readonly NotifyIcon tray;
-        private readonly ContextMenuStrip menu;
         private readonly Control invoker;
-        private SettingsForm settings;
+        private MainForm window;
         private List<string> hotkeyFailures = new List<string>();
         private IconState iconState = (IconState)(-1);
         private readonly Dictionary<IconState, Icon> icons = new Dictionary<IconState, Icon>();
         private bool exiting;
+        private bool resumeAfterWindow;
+        private string resumeAt;
 
-        private ToolStripMenuItem miStatus, miPause, miStartStop, miNext, miPrev, miShow, miSettings, miExit;
+        public bool StartRequested;
+        public bool StopRequested;
+        public string StartAtItemId;
 
-        public TrayApp(AppConfig config, bool autostart, bool openSettings, bool noStart)
+        public TrayApp(AppConfig config, bool autostart, bool openWindow, bool noStart, bool preview)
         {
             cfg = config;
+            this.preview = preview;
             invoker = new Control();
             invoker.CreateControl();
+            if (preview) return;
 
             rotator = new Rotator(cfg);
             rotator.StateChanged += delegate { UpdateUi(); };
@@ -35,18 +41,18 @@ namespace ScreenCycle
             hotkeys = new HotkeyManager();
             hotkeys.Pressed += OnHotkey;
             hotkeyFailures = hotkeys.Apply(cfg.Hotkeys);
-            HotkeyBox.Recording += delegate(bool on)
-            {
-                if (on) hotkeys.Suspend(); else hotkeyFailures = hotkeys.Apply(cfg.Hotkeys);
-            };
 
-            menu = BuildMenu();
             tray = new NotifyIcon();
-            tray.ContextMenuStrip = menu;
             tray.Text = "ScreenCycle";
             tray.MouseClick += delegate(object s, MouseEventArgs e)
             {
-                if (e.Button == MouseButtons.Left) ShowSettings();
+                if (e.Button == MouseButtons.Left) OpenWindow();
+            };
+            tray.ContextMenuStrip = new ContextMenuStrip();
+            tray.ContextMenuStrip.Opening += delegate(object s, System.ComponentModel.CancelEventArgs e)
+            {
+                e.Cancel = true;
+                ShowMenu();
             };
             UpdateUi();
             tray.Visible = true;
@@ -54,16 +60,11 @@ namespace ScreenCycle
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
             SystemEvents.SessionEnding += delegate { ExitApp(); };
 
-            if (cfg.StartWithWindows != Autostart.IsSet()) Autostart.Set(cfg.StartWithWindows);
+            if (cfg.StartWithWindows != Startup.IsSet()) Startup.Set(cfg.StartWithWindows);
 
-            if (cfg.Items.Count == 0 || openSettings)
+            if (cfg.Items.Count == 0 || openWindow)
             {
-                invoker.BeginInvoke((Action)delegate
-                {
-                    if (cfg.Items.Count == 0)
-                        tray.ShowBalloonTip(5000, "ScreenCycle", "ScreenCycle lives here in the tray. Add the apps and websites you want to rotate.", ToolTipIcon.Info);
-                    ShowSettings();
-                });
+                invoker.BeginInvoke((Action)delegate { OpenWindow(); });
             }
             else if (cfg.StartRotationOnLaunch && !noStart)
             {
@@ -71,78 +72,90 @@ namespace ScreenCycle
                 DelayedStart(delay);
             }
             if (hotkeyFailures.Count > 0)
-                tray.ShowBalloonTip(6000, "Some shortcuts are unavailable",
-                    "Already used by another program: " + string.Join(", ", hotkeyFailures.ToArray()) + ". You can change them in Settings.", ToolTipIcon.Warning);
+                tray.ShowBalloonTip(6000, L.T("hkBusyTitle"), L.F("hkBusyText", string.Join(", ", hotkeyFailures.ToArray())), ToolTipIcon.Warning);
         }
+
+        public AppConfig Cfg { get { return cfg; } }
+        public List<string> HotkeyFailures { get { return hotkeyFailures; } }
+        public bool WasRunning { get { return resumeAfterWindow; } }
+        public bool Preview { get { return preview; } }
 
         private async void DelayedStart(int ms)
         {
             if (ms > 0)
             {
-                tray.Text = "ScreenCycle — starting in " + (ms / 1000) + " s";
+                tray.Text = L.F("startingIn", ms / 1000);
                 await Task.Delay(ms);
             }
-            if (exiting || settings != null) return;
+            if (exiting || window != null) return;
             rotator.Start(null);
         }
 
-        // ------------------------------------------------------------------ menu
-
-        private ContextMenuStrip BuildMenu()
+        private static string Hint(HotkeySpec h)
         {
-            ContextMenuStrip m = new ContextMenuStrip();
-            m.ShowImageMargin = false;
-            m.Font = new Font("Segoe UI", 9.5f);
-            m.Renderer = new ToolStripProfessionalRenderer(new MenuColors());
+            return h == null || h.IsEmpty ? null : h.Display();
+        }
 
-            miStatus = new ToolStripMenuItem("ScreenCycle");
-            miStatus.Enabled = false;
-            miStatus.Font = new Font("Segoe UI Semibold", 9.5f);
-            miPause = new ToolStripMenuItem("Pause", null, delegate { rotator.TogglePause(); });
-            miStartStop = new ToolStripMenuItem("Start rotation", null, delegate
+        private void ShowMenu()
+        {
+            if (exiting) return;
+            float sc = Native.ScaleAtCursor();
+            ContextMenuStrip m = Ui.Menu(sc);
+            RotatorState st = rotator.State;
+            bool running = st != RotatorState.Stopped;
+            bool free = window == null;
+
+            ToolStripMenuItem status = Ui.Item(m, sc, rotator.StatusText, false, null);
+            status.Font = Fonts.Strong(14f * sc);
+            m.Items.Add(new ToolStripSeparator());
+            ToolStripMenuItem pause = Ui.Item(m, sc, L.T(rotator.IsPaused ? "mResume" : "mPause"), free && st == RotatorState.Running, delegate { rotator.TogglePause(); });
+            pause.ShortcutKeyDisplayString = Hint(cfg.Hotkeys.PauseResume);
+            ToolStripMenuItem startStop = Ui.Item(m, sc, L.T(running ? "mStop" : "mStart"), free, delegate
             {
                 if (rotator.State == RotatorState.Stopped) rotator.Start(null); else rotator.Stop();
             });
-            miNext = new ToolStripMenuItem("Next screen", null, delegate { rotator.Next(); });
-            miPrev = new ToolStripMenuItem("Previous screen", null, delegate { rotator.Previous(); });
-            miShow = new ToolStripMenuItem("Show now");
-            miSettings = new ToolStripMenuItem("Settings…", null, delegate { ShowSettings(); });
-            miSettings.Font = new Font("Segoe UI Semibold", 9.5f);
-            miExit = new ToolStripMenuItem("Exit ScreenCycle", null, delegate { ExitApp(); });
+            startStop.ShortcutKeyDisplayString = Hint(cfg.Hotkeys.StartStop);
+            ToolStripMenuItem next = Ui.Item(m, sc, L.T("mNext"), free && st == RotatorState.Running, delegate { rotator.Next(); });
+            next.ShortcutKeyDisplayString = Hint(cfg.Hotkeys.Next);
+            ToolStripMenuItem prev = Ui.Item(m, sc, L.T("mPrev"), free && st == RotatorState.Running, delegate { rotator.Previous(); });
+            prev.ShortcutKeyDisplayString = Hint(cfg.Hotkeys.Previous);
 
-            m.Items.AddRange(new ToolStripItem[] {
-                miStatus, new ToolStripSeparator(),
-                miPause, miStartStop, miNext, miPrev, miShow, new ToolStripSeparator(),
-                miSettings, miExit });
-            m.Opening += delegate { RebuildShowMenu(); UpdateUi(); };
-            return m;
-        }
-
-        private void RebuildShowMenu()
-        {
-            miShow.DropDownItems.Clear();
+            ToolStripMenuItem show = Ui.Item(m, sc, L.T("mShow"), false, null);
             RotationItem cur = rotator.CurrentItem;
             foreach (RotationItem item in rotator.ActiveItems)
             {
                 string id = item.Id;
                 ToolStripMenuItem mi = new ToolStripMenuItem(item.DisplayName, null, delegate { rotator.JumpTo(id); });
-                mi.Checked = cur != null && cur.Id == id && rotator.State == RotatorState.Running;
-                miShow.DropDownItems.Add(mi);
+                int px = (int)Math.Round(6 * sc), py = (int)Math.Round(5 * sc);
+                mi.Padding = new Padding(px, py, px, py);
+                mi.Checked = cur != null && cur.Id == id && st == RotatorState.Running;
+                show.DropDownItems.Add(mi);
             }
-
-        }
-
-        private static string Hint(HotkeySpec h)
-        {
-            return h == null || h.IsEmpty ? null : h.ToString();
+            if (show.DropDownItems.Count > 0)
+            {
+                show.Enabled = free;
+                ToolStripDropDownMenu dd = (ToolStripDropDownMenu)show.DropDown;
+                dd.Renderer = new MenuRenderer();
+                dd.BackColor = Theme.P.Surface;
+                dd.Font = Fonts.Body(14f * sc);
+                dd.ShowImageMargin = false;
+                dd.ShowCheckMargin = true;
+            }
+            m.Items.Add(new ToolStripSeparator());
+            ToolStripMenuItem open = Ui.Item(m, sc, L.T("mOpen"), true, delegate { OpenWindow(); });
+            open.Font = Fonts.Strong(14f * sc);
+            open.ShortcutKeyDisplayString = Hint(cfg.Hotkeys.Settings);
+            ToolStripMenuItem quit = Ui.Item(m, sc, L.T("mQuit"), true, delegate { ExitApp(); });
+            quit.ShortcutKeyDisplayString = Hint(cfg.Hotkeys.Exit);
+            m.ShowCheckMargin = false;
+            Native.SetForegroundWindow(m.Handle);
+            m.Show(Cursor.Position);
         }
 
         private void UpdateUi()
         {
-            if (exiting) return;
-            RotatorState st = rotator.State;
-            bool running = st != RotatorState.Stopped;
-
+            if (exiting || preview) return;
+            bool running = rotator.State != RotatorState.Stopped;
             IconState want = !running ? IconState.Stopped : (rotator.IsPaused ? IconState.Paused : IconState.Running);
             if (want != iconState)
             {
@@ -151,38 +164,21 @@ namespace ScreenCycle
                 if (!icons.TryGetValue(want, out ic))
                 {
                     int size = SystemInformation.SmallIconSize.Width;
-                    ic = IconFactory.MakeIcon(Math.Max(16, size), want);
+                    ic = Icons.MakeIcon(Math.Max(16, size), want);
                     icons[want] = ic;
                 }
                 tray.Icon = ic;
             }
-            string tip = "ScreenCycle — " + rotator.StatusText;
-            tray.Text = tip.Length > 63 ? tip.Substring(0, 62) + "…" : tip;
-
-            if (miStatus != null)
-            {
-                miStatus.Text = rotator.StatusText;
-                miPause.Text = rotator.IsPaused ? "Resume" : "Pause";
-                bool free = settings == null;
-                miPause.Enabled = free && st == RotatorState.Running;
-                miStartStop.Enabled = free;
-                miShow.Enabled = free && miShow.DropDownItems.Count > 0;
-                miPause.ShortcutKeyDisplayString = Hint(cfg.Hotkeys.PauseResume);
-                miStartStop.Text = running ? "Stop rotation" : "Start rotation";
-                miStartStop.ShortcutKeyDisplayString = Hint(cfg.Hotkeys.StartStop);
-                miNext.Enabled = miPrev.Enabled = free && st == RotatorState.Running;
-                miNext.ShortcutKeyDisplayString = Hint(cfg.Hotkeys.Next);
-                miPrev.ShortcutKeyDisplayString = Hint(cfg.Hotkeys.Previous);
-                miSettings.ShortcutKeyDisplayString = Hint(cfg.Hotkeys.Settings);
-                miExit.ShortcutKeyDisplayString = Hint(cfg.Hotkeys.Exit);
-            }
+            string tip = "ScreenCycle: " + rotator.StatusText;
+            tray.Text = tip.Length > 63 ? tip.Substring(0, 60) + "..." : tip;
+            if (window != null) window.RefreshStatus();
         }
 
         private void OnHotkey(HotkeyAction a)
         {
-            if (settings != null && a != HotkeyAction.Settings && a != HotkeyAction.Exit)
+            if (window != null && a != HotkeyAction.Settings && a != HotkeyAction.Exit)
             {
-                ShowSettings(); // rotation is stopped while settings are open: just bring the window forward
+                OpenWindow();
                 return;
             }
             switch (a)
@@ -192,66 +188,88 @@ namespace ScreenCycle
                 case HotkeyAction.Previous: rotator.Previous(); break;
                 case HotkeyAction.StartStop:
                     if (rotator.State == RotatorState.Stopped) rotator.Start(null);
-                    else { rotator.Stop(); rotator.Notify("", "Rotation stopped"); }
+                    else { rotator.Stop(); rotator.Notify("", L.T("nStopped")); }
                     break;
-                case HotkeyAction.Settings: ShowSettings(); break;
+                case HotkeyAction.Settings: OpenWindow(); break;
                 case HotkeyAction.Exit: ExitApp(); break;
             }
         }
 
         private void OnDisplayChanged(object sender, EventArgs e)
         {
-            // monitors changed: the next switch re-applies fullscreen with new bounds
             Log.Info("Display settings changed");
         }
 
-        // ------------------------------------------------------------------ settings
+        public void OpenWindow()
+        {
+            OpenWindow(-1);
+        }
 
-        public void ShowSettings()
+        public void OpenWindow(int tab)
         {
             if (exiting) return;
-            if (settings != null)
+            if (window != null)
             {
-                if (settings.WindowState == FormWindowState.Minimized) settings.WindowState = FormWindowState.Normal;
-                settings.Activate();
-                WindowTools.Activate(settings.Handle);
+                if (tab >= 0) window.ShowTab(tab);
+                if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
+                window.Activate();
+                WindowTools.Activate(window.Handle);
                 return;
             }
-            bool wasRunning = rotator.State != RotatorState.Stopped;
-            string resumeAt = rotator.CurrentItem != null ? rotator.CurrentItem.Id : null;
-            if (wasRunning) rotator.Stop();
+            resumeAfterWindow = rotator.State != RotatorState.Stopped;
+            resumeAt = rotator.CurrentItem != null ? rotator.CurrentItem.Id : null;
+            if (resumeAfterWindow) rotator.Stop();
+            StartRequested = StopRequested = false;
+            StartAtItemId = null;
 
-            settings = new SettingsForm(cfg, hotkeyFailures, rotator.State);
-            settings.Saved += delegate(AppConfig newCfg) { ApplyNewConfig(newCfg); };
-            settings.FormClosed += delegate
+            window = new MainForm(this, tab < 0 ? 0 : tab);
+            window.FormClosed += delegate
             {
-                bool startNow = settings.StartRequested || (wasRunning && !settings.StopRequested);
-                string startAt = settings.StartAtItemId ?? resumeAt;
-                bool quit = settings.ExitRequested;
-                settings = null;
+                bool startNow = StartRequested || (resumeAfterWindow && !StopRequested);
+                string startAt = StartAtItemId ?? resumeAt;
+                window = null;
                 if (exiting) return;
-                if (quit) { InvokeOnUi(ExitApp); return; }
                 if (startNow && cfg.Items.Exists(delegate(RotationItem i) { return i.Enabled; }))
                     rotator.Start(startAt);
                 UpdateUi();
             };
-            settings.Show();
-            WindowTools.Activate(settings.Handle);
+            window.Show();
+            WindowTools.Activate(window.Handle);
+            UpdateUi();
         }
 
-        private void ApplyNewConfig(AppConfig newCfg)
+        public bool Apply(AppConfig newCfg)
         {
+            bool startupChanged = newCfg.StartWithWindows != cfg.StartWithWindows;
+            bool keysChanged = !SameKeys(newCfg.Hotkeys, cfg.Hotkeys);
             cfg = newCfg;
             try { cfg.Save(); }
             catch (Exception ex)
             {
-                MessageBox.Show("Could not save settings:\n" + ex.Message, "ScreenCycle", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Log.Error("Save settings: " + ex.Message);
+                Dialogs.Info(window, L.T("saveErrorTitle"), L.F("saveError", ex.Message));
+                return false;
             }
-            Autostart.Set(cfg.StartWithWindows);
-            hotkeyFailures = hotkeys.Apply(cfg.Hotkeys);
+            if (preview) return true;
+            if (startupChanged) Startup.Set(cfg.StartWithWindows);
+            if (keysChanged) hotkeyFailures = hotkeys.Apply(cfg.Hotkeys);
             rotator.ApplyConfig(cfg);
-            if (settings != null) settings.SetHotkeyFailures(hotkeyFailures);
             UpdateUi();
+            return true;
+        }
+
+        private static bool SameKeys(HotkeySet a, HotkeySet b)
+        {
+            HotkeySpec[] x = a.All, y = b.All;
+            for (int i = 0; i < x.Length; i++) if (x[i].Serialize() != y[i].Serialize()) return false;
+            return true;
+        }
+
+        public void SuspendHotkeys(bool on)
+        {
+            if (preview) return;
+            if (on) hotkeys.Suspend();
+            else hotkeyFailures = hotkeys.Apply(cfg.Hotkeys);
         }
 
         public void ExitApp()
@@ -259,32 +277,22 @@ namespace ScreenCycle
             if (exiting) return;
             exiting = true;
             Log.Info("Exiting");
-            try { if (settings != null) settings.Close(); } catch { }
-            try { rotator.Shutdown(); } catch (Exception ex) { Log.Error("Shutdown: " + ex); }
-            try { hotkeys.Dispose(); } catch { }
-            SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
-            tray.Visible = false;
-            tray.Dispose();
-            rotator.Dispose();
+            try { if (window != null) window.Close(); } catch { }
+            if (!preview)
+            {
+                try { rotator.Shutdown(); } catch (Exception ex) { Log.Error("Shutdown: " + ex); }
+                try { hotkeys.Dispose(); } catch { }
+                SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+                tray.Visible = false;
+                tray.Dispose();
+                rotator.Dispose();
+            }
             ExitThread();
         }
 
         public void InvokeOnUi(Action a)
         {
             if (invoker.IsHandleCreated) invoker.BeginInvoke(a);
-        }
-
-        private sealed class MenuColors : ProfessionalColorTable
-        {
-            public override Color MenuItemSelected { get { return Color.FromArgb(229, 239, 255); } }
-            public override Color MenuItemBorder { get { return Color.FromArgb(229, 239, 255); } }
-            public override Color ToolStripDropDownBackground { get { return Color.White; } }
-            public override Color MenuBorder { get { return Color.FromArgb(210, 210, 215); } }
-            public override Color SeparatorDark { get { return Color.FromArgb(225, 225, 230); } }
-            public override Color SeparatorLight { get { return Color.White; } }
-            public override Color ImageMarginGradientBegin { get { return Color.White; } }
-            public override Color ImageMarginGradientMiddle { get { return Color.White; } }
-            public override Color ImageMarginGradientEnd { get { return Color.White; } }
         }
     }
 }

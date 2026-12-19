@@ -6,322 +6,337 @@ using System.Windows.Forms;
 
 namespace ScreenCycle
 {
-    internal sealed class ItemEditorForm : Form
+    internal sealed class ItemEditorForm : DialogShell
     {
         public RotationItem Result { get; private set; }
         private readonly RotationItem item;
-
-        private RadioButton rbWeb, rbApp, rbWin;
-        private TextBox tbName, tbUrl, tbPath, tbArgs, tbAppTitle, tbWinTitle, tbWinProc;
-        private ComboBox cbBrowser, cbProfile, cbMode, cbCrop;
-        private readonly List<string> profileIds = new List<string>();
-        private Control profileLabel;
-        private NumericUpDown nuCrop;
-        private Control cropRow, cropLabel;
-        private NumericUpDown nuDuration;
-        private CheckBox ckRefresh, ckEnabled;
-        private Label lbMatch, lbBrowserHint;
-        private readonly List<Control> webRows = new List<Control>(), appRows = new List<Control>(), winRows = new List<Control>();
+        private readonly bool isNew;
+        private readonly float sc;
+        private const int W = 640;
         private static readonly BrowserKind[] BrowserOrder = { BrowserKind.Auto, BrowserKind.Edge, BrowserKind.Chrome, BrowserKind.Firefox, BrowserKind.Brave, BrowserKind.Default };
+
+        private Segmented kind;
+        private TextField name, url, path, args, appTitle, winTitle, winProc;
+        private Choice browser, profile, mode, crop;
+        private NumberField duration, cropPx;
+        private Toggle refresh, enabled;
+        private Label match;
+        private readonly List<string> profileIds = new List<string>();
+        private bool collecting;
 
         public ItemEditorForm(RotationItem source, bool isNew)
         {
             item = source.Clone();
-            UiKit.PrepareForm(this);
-            Text = isNew ? "Add a screen" : "Edit screen";
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            ShowInTaskbar = false;
+            this.isNew = isNew;
+            sc = Native.ScaleAtCursor();
+            Text = "ScreenCycle";
+            Icon = Icons.MakeIcon(Math.Max(32, D(32)), IconState.Running);
             StartPosition = FormStartPosition.CenterParent;
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            Padding = new Padding(20, 16, 20, 16);
             Build();
-            LoadItem(item);
         }
 
-        private void AddRow(TableLayoutPanel t, string label, Control c, List<Control> group)
-        {
-            Label l = UiKit.Label(label);
-            int r = t.RowCount++;
-            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            t.Controls.Add(l, 0, r);
-            t.Controls.Add(c, 1, r);
-            if (group != null) { group.Add(l); group.Add(c); }
-        }
+        private int D(float v) { return (int)Math.Round(v * sc); }
 
-        private void AddFull(TableLayoutPanel t, Control c, List<Control> group)
+        private void Rebuild()
         {
-            int r = t.RowCount++;
-            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            t.Controls.Add(c, 1, r);
-            if (group != null) group.Add(c);
-        }
-
-        private TextBox NewText(int width)
-        {
-            TextBox tb = new TextBox();
-            tb.Width = width;
-            tb.Margin = new Padding(0, 3, 6, 3);
-            return tb;
+            if (collecting) return;
+            Collect();
+            BeginInvoke((Action)Build);
         }
 
         private void Build()
         {
-            TableLayoutPanel t = UiKit.Grid(2);
-            t.MinimumSize = new Size(630, 0); // same width for every type, so the dialog doesn't jump
-            int wide = 440;
-
-            rbWeb = new RadioButton { Text = "Website", AutoSize = true, Margin = new Padding(0, 5, 16, 5) };
-            rbApp = new RadioButton { Text = "Application or file", AutoSize = true, Margin = new Padding(0, 5, 16, 5) };
-            rbWin = new RadioButton { Text = "Already open window", AutoSize = true, Margin = new Padding(0, 5, 0, 5) };
-            EventHandler kindChanged = delegate { UpdateKind(); };
-            rbWeb.CheckedChanged += kindChanged;
-            rbApp.CheckedChanged += kindChanged;
-            rbWin.CheckedChanged += kindChanged;
-            AddRow(t, "Type", UiKit.Row(rbWeb, rbApp, rbWin), null);
-
-            tbName = NewText(wide);
-            AddRow(t, "Name", tbName, null);
-            AddFull(t, UiKit.Hint("Optional — shown in the list and the tray menu."), null);
-
-            // ---- website
-            tbUrl = NewText(wide);
-            AddRow(t, "Web address", tbUrl, webRows);
-            cbBrowser = UiKit.Combo(wide);
-            foreach (BrowserKind k in BrowserOrder) cbBrowser.Items.Add(Browsers.Describe(k));
-            cbBrowser.SelectedIndexChanged += delegate { RefreshProfiles(SelectedProfileId()); UpdateBrowserHint(); };
-            AddRow(t, "Browser", cbBrowser, webRows);
-            cbProfile = UiKit.Combo(wide);
-            cbProfile.SelectedIndexChanged += delegate { UpdateBrowserHint(); };
-            AddRow(t, "Profile", cbProfile, webRows);
-            profileLabel = t.GetControlFromPosition(0, t.RowCount - 1);
-            lbBrowserHint = UiKit.Hint("");
-            lbBrowserHint.MaximumSize = new Size(wide, 0);
-            AddFull(t, lbBrowserHint, webRows);
-
-            // ---- application
-            tbPath = NewText(wide - 190);
-            Button browse = UiKit.Button("Browse…", delegate { BrowseProgram(); });
-            Button fromWin = UiKit.Button("From open app…", delegate { PickRunning(true); });
-            AddRow(t, "Program or file", UiKit.Row(tbPath, browse, fromWin), appRows);
-            tbArgs = NewText(wide);
-            AddRow(t, "Arguments", tbArgs, appRows);
-            tbAppTitle = NewText(wide);
-            AddRow(t, "Window title has", tbAppTitle, appRows);
-            Label appHint = UiKit.Hint("Programs, shortcuts (.lnk), documents (PDF, PowerPoint, pictures…) all work. The title filter is\noptional: use it when the app opens several windows, or to reuse a window that is already open.");
-            AddFull(t, appHint, appRows);
-
-            // ---- existing window
-            tbWinTitle = NewText(wide);
-            AddRow(t, "Window title has", tbWinTitle, winRows);
-            tbWinProc = NewText(wide - 190);
-            Button pick = UiKit.Button("Pick an open window…", delegate { PickRunning(false); });
-            AddRow(t, "Process name", UiKit.Row(tbWinProc, pick), winRows);
-            lbMatch = UiKit.Hint("");
-            lbMatch.MaximumSize = new Size(wide, 0);
-            AddFull(t, lbMatch, winRows);
-            tbWinTitle.TextChanged += delegate { UpdateMatch(); };
-            tbWinProc.TextChanged += delegate { UpdateMatch(); };
-
-            // ---- common
-            Panel sep = new Panel { Height = 1, Width = wide + 120, BackColor = UiKit.Border, Margin = new Padding(0, 10, 0, 10) };
-            int rs = t.RowCount++;
-            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            t.Controls.Add(sep, 0, rs);
-            t.SetColumnSpan(sep, 2);
-
-            nuDuration = UiKit.Number(1, 86400, 30, 80);
-            AddRow(t, "Show for", UiKit.Row(nuDuration, UiKit.Label("seconds")), null);
-            cbMode = UiKit.Combo(200, "Fullscreen", "Maximized", "Leave as is");
-            AddRow(t, "Display", cbMode, null);
-            cbCrop = UiKit.Combo(200, "Hide it automatically", "Keep it visible", "Cut off the top by");
-            nuCrop = UiKit.Number(1, 400, 40, 64);
-            Label px = UiKit.Label("pixels");
-            cbCrop.SelectedIndexChanged += delegate { nuCrop.Visible = px.Visible = cbCrop.SelectedIndex == 2; };
-            cbMode.SelectedIndexChanged += delegate { cropRow.Visible = cropLabel.Visible = cbMode.SelectedIndex == 0; };
-            cropRow = UiKit.Row(cbCrop, nuCrop, px);
-            AddRow(t, "App title bar", cropRow, null);
-            cropLabel = t.GetControlFromPosition(0, t.RowCount - 1);
-            ckRefresh = UiKit.Check("Refresh it (F5) each time it comes on screen", false);
-            AddFull(t, ckRefresh, null);
-            ckEnabled = UiKit.Check("Include in the rotation", true);
-            AddFull(t, ckEnabled, null);
-
-            // ---- buttons
-            FlowLayoutPanel buttons = new FlowLayoutPanel();
-            buttons.FlowDirection = FlowDirection.RightToLeft;
-            buttons.AutoSize = true;
-            buttons.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            buttons.WrapContents = false;
-            buttons.Anchor = AnchorStyles.Right;
-            buttons.Margin = new Padding(0, 16, 0, 0);
-            Button ok = UiKit.Primary("OK", delegate { Accept(); });
-            Button cancel = UiKit.Button("Cancel", null);
-            cancel.DialogResult = DialogResult.Cancel;
-            ok.Margin = new Padding(8, 0, 0, 0);
-            cancel.Margin = new Padding(8, 0, 0, 0);
-            buttons.Controls.Add(cancel);
-            buttons.Controls.Add(ok);
-            AcceptButton = ok;
-            CancelButton = cancel;
-
-            TableLayoutPanel root = UiKit.Grid(1);
-            root.Location = new Point(Padding.Left, Padding.Top);
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.Controls.Add(t, 0, 0);
-            root.Controls.Add(buttons, 0, 1);
-            Controls.Add(root);
-        }
-
-        private void LoadItem(RotationItem i)
-        {
-            rbWeb.Checked = i.Kind == ItemKind.Website;
-            rbApp.Checked = i.Kind == ItemKind.Application;
-            rbWin.Checked = i.Kind == ItemKind.Window;
-            tbName.Text = i.Name;
-            tbUrl.Text = i.Url;
-            cbBrowser.SelectedIndex = Math.Max(0, Array.IndexOf(BrowserOrder, i.Browser));
-            RefreshProfiles(i.BrowserProfile ?? "");
-            tbPath.Text = i.Path;
-            tbArgs.Text = i.Arguments;
-            tbAppTitle.Text = i.Kind == ItemKind.Application ? i.TitleContains : "";
-            tbWinTitle.Text = i.Kind == ItemKind.Window ? i.TitleContains : "";
-            tbWinProc.Text = i.ProcessName;
-            nuDuration.Value = Math.Max(1, Math.Min(86400, i.DurationSeconds));
-            cbMode.SelectedIndex = (int)i.Mode;
-            cbCrop.SelectedIndex = i.TitleBarCrop < 0 ? 1 : i.TitleBarCrop == 0 ? 0 : 2;
-            if (i.TitleBarCrop > 0) nuCrop.Value = Math.Min(400, i.TitleBarCrop);
-            nuCrop.Visible = cbCrop.SelectedIndex == 2;
-            cropRow.Visible = cropLabel.Visible = i.Mode == WindowMode.Fullscreen;
-            ckRefresh.Checked = i.RefreshOnShow;
-            ckEnabled.Checked = i.Enabled;
-            UpdateKind();
-        }
-
-        private ItemKind Kind
-        {
-            get { return rbWeb.Checked ? ItemKind.Website : rbApp.Checked ? ItemKind.Application : ItemKind.Window; }
-        }
-
-        private void UpdateKind()
-        {
-            ItemKind k = Kind;
             SuspendLayout();
-            foreach (Control c in webRows) c.Visible = k == ItemKind.Website;
-            foreach (Control c in appRows) c.Visible = k == ItemKind.Application;
-            foreach (Control c in winRows) c.Visible = k == ItemKind.Window;
-            ResumeLayout(true);
-            if (k == ItemKind.Window) UpdateMatch();
-            if (k == ItemKind.Website) { ShowProfileRow(); UpdateBrowserHint(); }
-        }
+            Control[] old = new Control[Controls.Count];
+            Controls.CopyTo(old, 0);
+            Controls.Clear();
+            foreach (Control c in old) c.Dispose();
+            name = url = path = args = appTitle = winTitle = winProc = null;
+            browser = profile = mode = crop = null;
+            cropPx = null;
+            match = null;
 
-        private string SelectedProfileId()
-        {
-            int i = cbProfile.SelectedIndex;
-            return i >= 0 && i < profileIds.Count ? profileIds[i] : "";
-        }
+            Palette p = Theme.P;
+            BackColor = p.Bg;
+            int w = D(W), pad = D(28), cw = w - 2 * pad, gap = D(16), half = (cw - gap) / 2;
 
-        /// <summary>Fills the profile list for the chosen browser and selects <paramref name="want"/> when possible.</summary>
-        private void RefreshProfiles(string want)
-        {
-            BrowserKind real = Browsers.Resolve(BrowserOrder[Math.Max(0, cbBrowser.SelectedIndex)]);
-            cbProfile.BeginUpdate();
-            cbProfile.Items.Clear();
-            profileIds.Clear();
-            cbProfile.Items.Add("Separate profile for this screen (private, log in once inside it)");
-            profileIds.Add("");
-            if (real != BrowserKind.Default)
+            Label title = Ui.Text(L.T(isNew ? "edAdd" : "edEdit"), Fonts.Head(20f * sc), p.Text, p.Bg);
+            title.Location = new Point(pad, D(24));
+            Controls.Add(title);
+            WinButton close = new WinButton(sc, false);
+            close.Location = new Point(w - D(15) - close.Width, D(15));
+            close.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+            Controls.Add(close);
+            int y = title.Bottom + D(20);
+
+            kind = new Segmented(sc, new[] { L.T("kindWebsite"), L.T("kindApp"), L.T("kindWindow") }, (int)item.Kind);
+            kind.Location = new Point(pad, y);
+            kind.Changed += delegate { Rebuild(); };
+            Controls.Add(kind);
+            y = kind.Bottom + D(18);
+
+            name = new TextField(sc, item.Name, cw);
+            y = Field(L.T("fName"), L.T("fNameHint"), name, pad, y);
+
+            if (item.Kind == ItemKind.Website)
             {
-                foreach (BrowserProfileInfo p in Browsers.ListProfiles(real))
+                url = new TextField(sc, item.Url, cw);
+                y = Field(L.T("fUrl"), null, url, pad, y);
+                string[] names = new string[BrowserOrder.Length];
+                for (int i = 0; i < names.Length; i++) names[i] = Browsers.Describe(BrowserOrder[i]);
+                bool showProfile = item.Browser != BrowserKind.Default;
+                browser = new Choice(sc, names, Math.Max(0, Array.IndexOf(BrowserOrder, item.Browser)), showProfile ? half : cw);
+                browser.Changed += delegate { Rebuild(); };
+                int y1 = Field(L.T("fBrowser"), null, browser, pad, y);
+                if (showProfile)
                 {
-                    cbProfile.Items.Add("My profile: " + p.Label);
-                    profileIds.Add(p.Id);
+                    profile = new Choice(sc, Profiles(), Math.Max(0, profileIds.IndexOf(item.BrowserProfile ?? "")), half);
+                    profile.Changed += delegate { Rebuild(); };
+                    Field(L.T("fProfile"), null, profile, pad + half + gap, y);
+                }
+                y = y1 - D(6);
+                y = Hint(BrowserHint(), pad, y, cw) + D(16);
+            }
+            else if (item.Kind == ItemKind.Application)
+            {
+                PillButton fromWin = new PillButton(sc, L.T("fFromApp"), false, delegate { PickRunning(true); });
+                PillButton browse = new PillButton(sc, L.T("browse"), false, delegate { BrowseProgram(); });
+                path = new TextField(sc, item.Path, cw - browse.Width - fromWin.Width - D(16));
+                int top = y;
+                y = Field(L.T("fPath"), null, path, pad, y);
+                browse.Location = new Point(path.Right + D(8), path.Top);
+                fromWin.Location = new Point(browse.Right + D(8), path.Top);
+                Controls.Add(browse);
+                Controls.Add(fromWin);
+                args = new TextField(sc, item.Arguments, half);
+                appTitle = new TextField(sc, item.TitleContains, half);
+                top = y;
+                y = Field(L.T("fArgs"), null, args, pad, top);
+                Field(L.T("fTitleHas"), null, appTitle, pad + half + gap, top);
+                y = Hint(L.T("fAppHint"), pad, y - D(6), cw) + D(16);
+            }
+            else
+            {
+                winTitle = new TextField(sc, item.TitleContains, half);
+                winProc = new TextField(sc, item.ProcessName, half);
+                int top = y;
+                y = Field(L.T("fTitleHas"), null, winTitle, pad, top);
+                Field(L.T("fProcess"), null, winProc, pad + half + gap, top);
+                winTitle.Changed += delegate { UpdateMatch(); };
+                winProc.Changed += delegate { UpdateMatch(); };
+                PillButton pick = new PillButton(sc, L.T("fPick"), false, delegate { PickRunning(false); }, 34, Glyphs.Window);
+                pick.Location = new Point(pad, y - D(4));
+                Controls.Add(pick);
+                match = Ui.Text("", Fonts.Body(13f * sc), p.Muted, p.Bg);
+                match.AutoSize = false;
+                match.AutoEllipsis = true;
+                match.Bounds = new Rectangle(pick.Right + D(14), pick.Top, cw - pick.Width - D(14), pick.Height);
+                match.TextAlign = ContentAlignment.MiddleLeft;
+                Controls.Add(match);
+                UpdateMatch();
+                y = pick.Bottom + D(20);
+            }
+
+            Divider(pad, y, cw);
+            y += D(20);
+
+            duration = new NumberField(sc, 1, 86400, item.DurationSeconds, L.T("unitSeconds"), D(140));
+            int dy = Field(L.T("fShowFor"), null, duration, pad, y);
+            mode = new Choice(sc, new[] { L.T("modeFull"), L.T("modeMax"), L.T("modeAsIs") }, (int)item.Mode, D(190));
+            mode.Changed += delegate { Rebuild(); };
+            Field(L.T("fDisplay"), null, mode, duration.Right + gap, y);
+            if (item.Mode == WindowMode.Fullscreen)
+            {
+                int ci = item.TitleBarCrop < 0 ? 1 : item.TitleBarCrop == 0 ? 0 : 2;
+                int left = mode.Right + gap;
+                int rest = pad + cw - left;
+                cropPx = ci == 2 ? new NumberField(sc, 1, 400, item.TitleBarCrop > 0 ? item.TitleBarCrop : 40, "px", D(96)) : null;
+                crop = new Choice(sc, new[] { L.T("cropAuto"), L.T("cropKeep"), L.T("cropCut") }, ci, cropPx == null ? rest : rest - cropPx.Width - D(8));
+                crop.Changed += delegate { Rebuild(); };
+                Field(L.T("fTitleBar"), null, crop, left, y);
+                if (cropPx != null)
+                {
+                    cropPx.Location = new Point(crop.Right + D(8), crop.Top);
+                    Controls.Add(cropPx);
                 }
             }
-            int sel = Math.Max(0, profileIds.IndexOf(want ?? ""));
-            if (!string.IsNullOrEmpty(want) && profileIds.IndexOf(want) < 0)
+            y = dy + D(2);
+
+            refresh = new Toggle(sc, item.RefreshOnShow);
+            enabled = new Toggle(sc, item.Enabled);
+            ToggleLine(refresh, L.T("fRefresh"), pad, y);
+            ToggleLine(enabled, L.T("fInclude"), pad + half + gap, y);
+            y += refresh.Height + D(26);
+
+            PillButton save = new PillButton(sc, L.T("save"), true, delegate { Accept(); });
+            save.Location = new Point(pad + cw - save.Width, y);
+            Controls.Add(save);
+            PillButton cancel = new PillButton(sc, L.T("cancel"), false, delegate { DialogResult = DialogResult.Cancel; Close(); });
+            cancel.Location = new Point(save.Left - D(10) - cancel.Width, y);
+            Controls.Add(cancel);
+            ClientSize = new Size(w, save.Bottom + D(24));
+            ResumeLayout();
+            if (IsHandleCreated) Frame.Apply(Handle);
+            ActiveControl = null;
+        }
+
+        private int Field(string label, string hint, Control c, int x, int y)
+        {
+            Palette p = Theme.P;
+            Label l = Ui.Text(label, Fonts.Strong(13.5f * sc), p.Text, p.Bg);
+            l.Location = new Point(x, y);
+            Controls.Add(l);
+            if (hint != null)
             {
-                cbProfile.Items.Add("Saved profile, not found on this PC: " + want);
-                profileIds.Add(want);
-                sel = profileIds.Count - 1;
+                Label h = Ui.Text(hint, Fonts.Body(12.5f * sc), p.Faint, p.Bg);
+                h.Location = new Point(l.Right + D(8), y + l.PreferredHeight - h.PreferredHeight);
+                Controls.Add(h);
             }
-            cbProfile.SelectedIndex = sel;
-            cbProfile.EndUpdate();
-            ShowProfileRow();
+            c.Location = new Point(x, y + l.PreferredHeight + D(6));
+            Controls.Add(c);
+            return c.Bottom + D(16);
         }
 
-        private void ShowProfileRow()
+        private int Hint(string text, int x, int y, int width)
         {
-            bool show = Kind == ItemKind.Website && BrowserOrder[Math.Max(0, cbBrowser.SelectedIndex)] != BrowserKind.Default;
-            cbProfile.Visible = profileLabel.Visible = show;
+            Label h = Ui.Wrap(text, Fonts.Body(13f * sc), Theme.P.Muted, Theme.P.Bg, width);
+            h.Location = new Point(x, y);
+            Controls.Add(h);
+            return h.Top + h.PreferredHeight;
         }
 
-        private void UpdateBrowserHint()
+        private void Divider(int x, int y, int width)
         {
-            BrowserKind b = BrowserOrder[Math.Max(0, cbBrowser.SelectedIndex)];
+            Panel line = new Panel();
+            line.BackColor = Theme.P.Border;
+            line.Bounds = new Rectangle(x, y, width, Math.Max(1, (int)Math.Floor(sc)));
+            Controls.Add(line);
+        }
+
+        private void ToggleLine(Toggle t, string text, int x, int y)
+        {
+            t.Location = new Point(x - D(3), y);
+            Controls.Add(t);
+            Label l = Ui.Text(text, Fonts.Body(14f * sc), Theme.P.Text, Theme.P.Bg);
+            l.Location = new Point(t.Right + D(8), y + (t.Height - l.PreferredHeight) / 2);
+            l.Cursor = Cursors.Hand;
+            l.Click += delegate { t.Checked = !t.Checked; };
+            Controls.Add(l);
+        }
+
+        private string[] Profiles()
+        {
+            profileIds.Clear();
+            List<string> names = new List<string>();
+            names.Add(L.T("profSeparate"));
+            profileIds.Add("");
+            BrowserKind real = Browsers.Resolve(item.Browser);
+            if (real != BrowserKind.Default)
+            {
+                foreach (BrowserProfileInfo bp in Browsers.ListProfiles(real))
+                {
+                    names.Add(L.F("profMine", bp.Label));
+                    profileIds.Add(bp.Id);
+                }
+            }
+            string want = item.BrowserProfile ?? "";
+            if (want.Length > 0 && profileIds.IndexOf(want) < 0)
+            {
+                names.Add(L.F("profMissing", want));
+                profileIds.Add(want);
+            }
+            return names.ToArray();
+        }
+
+        private string BrowserHint()
+        {
+            BrowserKind b = item.Browser;
             BrowserKind real = Browsers.Resolve(b);
-            if (b != BrowserKind.Default && SelectedProfileId().Length > 0)
-                lbBrowserHint.Text = "Opens in a new window of your own " + Browsers.Pretty(real) + " profile, so you are already signed in (Google, YouTube…). " +
-                    "Works even while " + Browsers.Pretty(real) + " is open; ScreenCycle makes the window fullscreen with F11.";
-            else if (b == BrowserKind.Default)
-                lbBrowserHint.Text = "Opens in your normal browser. Fullscreen is applied by ScreenCycle; a dedicated browser below gives a cleaner kiosk view.";
-            else if (Browsers.Find(b) == null && b != BrowserKind.Auto)
-                lbBrowserHint.Text = "This browser is not installed on this PC — another installed browser will be used.";
-            else
-                lbBrowserHint.Text = "Opens in its own private browser window (kiosk style, no tabs or address bar). Logins you make in it are remembered for this screen.";
+            if (b != BrowserKind.Default && !string.IsNullOrEmpty(item.BrowserProfile)) return L.F("brHintProfile", Browsers.Pretty(real));
+            if (b == BrowserKind.Default) return L.T("brHintDefault");
+            if (Browsers.Find(b) == null && b != BrowserKind.Auto) return L.T("brHintMissing");
+            return L.T("brHintKiosk");
+        }
+
+        private void Collect()
+        {
+            collecting = true;
+            try
+            {
+                item.Kind = (ItemKind)kind.SelectedIndex;
+                item.Name = name.Value;
+                if (url != null) item.Url = url.Value;
+                if (browser != null)
+                {
+                    BrowserKind b = BrowserOrder[browser.SelectedIndex];
+                    if (b != item.Browser) item.BrowserProfile = "";
+                    else if (profile != null && profile.SelectedIndex < profileIds.Count) item.BrowserProfile = profileIds[profile.SelectedIndex];
+                    item.Browser = b;
+                }
+                if (path != null) item.Path = path.Value;
+                if (args != null) item.Arguments = args.Value;
+                if (appTitle != null) item.TitleContains = appTitle.Value;
+                if (winTitle != null) item.TitleContains = winTitle.Value;
+                if (winProc != null) item.ProcessName = winProc.Value;
+                item.DurationSeconds = duration.Number;
+                item.Mode = (WindowMode)mode.SelectedIndex;
+                if (crop != null)
+                {
+                    int ci = crop.SelectedIndex;
+                    item.TitleBarCrop = ci == 1 ? -1 : ci == 0 ? 0 : (cropPx != null ? cropPx.Number : 40);
+                }
+                item.RefreshOnShow = refresh.Checked;
+                item.Enabled = enabled.Checked;
+            }
+            finally { collecting = false; }
         }
 
         private void UpdateMatch()
         {
+            if (match == null) return;
+            Palette p = Theme.P;
             RotationItem probe = new RotationItem();
             probe.Kind = ItemKind.Window;
-            probe.TitleContains = tbWinTitle.Text;
-            probe.ProcessName = tbWinProc.Text;
+            probe.TitleContains = winTitle.Value;
+            probe.ProcessName = winProc.Value;
             if (string.IsNullOrWhiteSpace(probe.TitleContains) && string.IsNullOrWhiteSpace(probe.ProcessName))
             {
-                lbMatch.ForeColor = UiKit.Muted;
-                lbMatch.Text = "Fill in part of the window title and/or the process name (for example “chrome” or “EXCEL”).";
+                match.ForeColor = p.Muted;
+                match.Text = L.T("matchEmpty");
                 return;
             }
             int count = 0;
             WindowInfo first = null;
             foreach (WindowInfo w in WindowTools.ListAppWindows(true))
-            {
                 if (ItemRuntime.MatchesWindowItem(probe, w)) { count++; if (first == null) first = w; }
-            }
             if (count == 0)
             {
-                lbMatch.ForeColor = UiKit.Warn;
-                lbMatch.Text = "No open window matches right now. It will be used as soon as it is open.";
+                match.ForeColor = p.Muted;
+                match.Text = L.T("matchNone");
             }
             else
             {
-                lbMatch.ForeColor = UiKit.Good;
-                lbMatch.Text = "✓ Matches “" + Trim(first.Title, 60) + "”" + (count > 1 ? "  (and " + (count - 1) + " other" + (count > 2 ? "s" : "") + ")" : "");
+                match.ForeColor = p.Text;
+                match.Text = count > 1 ? L.F("matchMany", Trim(first.Title, 50), count - 1) : L.F("matchOne", Trim(first.Title, 60));
             }
         }
 
         private static string Trim(string s, int n)
         {
-            return s.Length <= n ? s : s.Substring(0, n - 1) + "…";
+            return s.Length <= n ? s : s.Substring(0, n - 3) + "...";
         }
 
         private void BrowseProgram()
         {
             using (OpenFileDialog d = new OpenFileDialog())
             {
-                d.Title = "Choose a program or file";
-                d.Filter = "Programs and shortcuts|*.exe;*.lnk;*.bat;*.cmd|All files|*.*";
+                d.Title = L.T("browseTitle");
+                d.Filter = L.T("browseFilter") + "|*.exe;*.lnk;*.bat;*.cmd|" + L.T("allFiles") + "|*.*";
                 d.DereferenceLinks = false;
-                try { if (File.Exists(tbPath.Text)) d.InitialDirectory = Path.GetDirectoryName(tbPath.Text); } catch { }
-                if (d.ShowDialog(this) == DialogResult.OK)
-                {
-                    tbPath.Text = d.FileName;
-                    if (tbName.Text.Trim().Length == 0) tbName.Text = Path.GetFileNameWithoutExtension(d.FileName);
-                }
+                try { if (File.Exists(path.Value)) d.InitialDirectory = Path.GetDirectoryName(path.Value); } catch { }
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                path.Value = d.FileName;
+                if (name.Value.Trim().Length == 0) name.Value = Path.GetFileNameWithoutExtension(d.FileName);
             }
         }
 
@@ -333,140 +348,151 @@ namespace ScreenCycle
                 WindowInfo w = p.Selected;
                 if (forApp)
                 {
-                    if (!string.IsNullOrEmpty(w.ProcessPath)) tbPath.Text = w.ProcessPath;
-                    if (tbName.Text.Trim().Length == 0) tbName.Text = w.Title.Length > 0 ? Trim(w.Title, 40) : w.ProcessName;
+                    if (!string.IsNullOrEmpty(w.ProcessPath)) path.Value = w.ProcessPath;
+                    if (name.Value.Trim().Length == 0) name.Value = w.Title.Length > 0 ? Trim(w.Title, 40) : w.ProcessName;
                 }
                 else
                 {
-                    tbWinTitle.Text = w.Title;
-                    tbWinProc.Text = w.ProcessName;
-                    if (tbName.Text.Trim().Length == 0) tbName.Text = Trim(w.Title, 40);
+                    winTitle.Value = w.Title;
+                    winProc.Value = w.ProcessName;
+                    if (name.Value.Trim().Length == 0) name.Value = Trim(w.Title, 40);
                 }
             }
         }
 
         private void Accept()
         {
-            ItemKind k = Kind;
-            if (k == ItemKind.Website && tbUrl.Text.Trim().Length == 0) { Complain(tbUrl, "Please enter a web address."); return; }
-            if (k == ItemKind.Application && tbPath.Text.Trim().Length == 0) { Complain(tbPath, "Please choose a program or file."); return; }
-            if (k == ItemKind.Window && tbWinTitle.Text.Trim().Length == 0 && tbWinProc.Text.Trim().Length == 0)
-            { Complain(tbWinTitle, "Please enter part of the window title or the process name."); return; }
+            Collect();
+            ItemKind k = item.Kind;
+            if (k == ItemKind.Website && item.Url.Trim().Length == 0) { Complain(url, L.T("needUrl")); return; }
+            if (k == ItemKind.Application && item.Path.Trim().Length == 0) { Complain(path, L.T("needPath")); return; }
+            if (k == ItemKind.Window && item.TitleContains.Trim().Length == 0 && item.ProcessName.Trim().Length == 0) { Complain(winTitle, L.T("needWindow")); return; }
             if (k == ItemKind.Application)
             {
-                string p = Environment.ExpandEnvironmentVariables(tbPath.Text.Trim().Trim('"'));
-                bool looksLikePath = p.Contains("\\") || p.Contains("/");
-                if (looksLikePath && !p.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) && !File.Exists(p) && !Directory.Exists(p))
-                {
-                    if (MessageBox.Show(this, "This file doesn't exist:\n" + p + "\n\nKeep it anyway?", "ScreenCycle",
-                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-                }
+                string pth = Environment.ExpandEnvironmentVariables(item.Path.Trim().Trim('"'));
+                bool looksLikePath = pth.Contains("\\") || pth.Contains("/");
+                if (looksLikePath && !pth.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) && !File.Exists(pth) && !Directory.Exists(pth))
+                    if (!Dialogs.Confirm(this, L.T("missingTitle"), L.F("missingText", pth), L.T("keepIt"), false)) return;
             }
-
-            item.Kind = k;
-            item.Name = tbName.Text.Trim();
-            item.Url = tbUrl.Text.Trim();
-            item.Browser = BrowserOrder[Math.Max(0, cbBrowser.SelectedIndex)];
-            item.BrowserProfile = item.Browser == BrowserKind.Default ? "" : SelectedProfileId();
-            item.Path = tbPath.Text.Trim().Trim('"');
-            item.Arguments = tbArgs.Text.Trim();
-            item.TitleContains = k == ItemKind.Application ? tbAppTitle.Text.Trim() : k == ItemKind.Window ? tbWinTitle.Text.Trim() : "";
-            item.ProcessName = k == ItemKind.Window ? tbWinProc.Text.Trim() : "";
-            item.DurationSeconds = (int)nuDuration.Value;
-            item.Mode = (WindowMode)Math.Max(0, cbMode.SelectedIndex);
-            item.RefreshOnShow = ckRefresh.Checked;
-            item.TitleBarCrop = cbCrop.SelectedIndex == 1 ? -1 : cbCrop.SelectedIndex == 0 ? 0 : (int)nuCrop.Value;
-            item.Enabled = ckEnabled.Checked;
+            item.Name = item.Name.Trim();
+            item.Url = item.Url.Trim();
+            if (item.Browser == BrowserKind.Default) item.BrowserProfile = "";
+            item.Path = item.Path.Trim().Trim('"');
+            item.Arguments = item.Arguments.Trim();
+            item.TitleContains = k == ItemKind.Website ? "" : item.TitleContains.Trim();
+            item.ProcessName = k == ItemKind.Window ? item.ProcessName.Trim() : "";
             if (k == ItemKind.Website) item.Url = Browsers.NormalizeUrl(item.Url);
             Result = item;
             DialogResult = DialogResult.OK;
             Close();
         }
 
-        private void Complain(Control c, string msg)
+        private void Complain(TextField f, string msg)
         {
-            MessageBox.Show(this, msg, "ScreenCycle", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            c.Focus();
+            Dialogs.Info(this, L.T("missingInfo"), msg);
+            if (f != null) f.FocusBox();
         }
     }
 
-    internal sealed class WindowPickerForm : Form
+    internal sealed class WindowPickerForm : DialogShell
     {
-        private readonly ListView list;
+        private readonly float sc;
+        private Panel list;
         public WindowInfo Selected { get; private set; }
 
         public WindowPickerForm()
         {
-            UiKit.PrepareForm(this);
-            Text = "Pick an open window";
+            sc = Native.ScaleAtCursor();
+            Text = "ScreenCycle";
             StartPosition = FormStartPosition.CenterParent;
-            ShowInTaskbar = false;
-            MinimizeBox = false;
-            ClientSize = new Size(640, 420);
-            MinimumSize = new Size(480, 320);
-            Padding = new Padding(16);
+            Build();
+        }
 
-            Label hint = UiKit.Hint("Choose the window to put in the rotation. Open the app first if it is not listed.");
-            hint.Dock = DockStyle.Top;
+        private int D(float v) { return (int)Math.Round(v * sc); }
 
-            list = new ListView();
-            list.View = View.Details;
-            list.FullRowSelect = true;
-            list.HideSelection = false;
-            list.MultiSelect = false;
-            list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
-            list.Dock = DockStyle.Fill;
-            list.Columns.Add("Window", 420);
-            list.Columns.Add("Process", 160);
-            UiKit.ModernList(list);
-            list.DoubleClick += delegate { Choose(); };
-            list.Resize += delegate { if (list.Columns.Count == 2) list.Columns[0].Width = Math.Max(150, list.ClientSize.Width - list.Columns[1].Width - 4); };
-
-            FlowLayoutPanel buttons = new FlowLayoutPanel();
-            buttons.FlowDirection = FlowDirection.RightToLeft;
-            buttons.Dock = DockStyle.Bottom;
-            buttons.AutoSize = true;
-            buttons.Padding = new Padding(0, 12, 0, 0);
-            Button ok = UiKit.Primary("Use this window", delegate { Choose(); });
-            Button cancel = UiKit.Button("Cancel", null);
-            cancel.DialogResult = DialogResult.Cancel;
-            Button refresh = UiKit.Button("Refresh", delegate { Fill(); });
-            ok.Margin = cancel.Margin = new Padding(8, 0, 0, 0);
-            buttons.Controls.Add(cancel);
-            buttons.Controls.Add(ok);
-            buttons.Controls.Add(refresh);
-            AcceptButton = ok;
-            CancelButton = cancel;
-
-            Controls.Add(list);
+        private void Build()
+        {
+            Palette p = Theme.P;
+            BackColor = p.Bg;
+            int w = D(600), pad = D(28), cw = w - 2 * pad;
+            Label title = Ui.Text(L.T("pickTitle"), Fonts.Head(20f * sc), p.Text, p.Bg);
+            title.Location = new Point(pad, D(24));
+            Controls.Add(title);
+            WinButton close = new WinButton(sc, false);
+            close.Location = new Point(w - D(15) - close.Width, D(15));
+            close.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+            Controls.Add(close);
+            Label hint = Ui.Wrap(L.T("pickHint"), Fonts.Body(13.5f * sc), p.Muted, p.Bg, cw);
+            hint.Location = new Point(pad, title.Bottom + D(8));
             Controls.Add(hint);
-            Controls.Add(buttons);
+
+            Card card = new Card(sc);
+            card.Bounds = new Rectangle(pad, hint.Top + hint.PreferredHeight + D(16), cw, 6 * D(56) + D(12));
+            list = Ui.Scroller(new Rectangle(D(6), D(6), cw - D(12), card.Height - D(12)));
+            list.BackColor = p.Surface;
+            card.Controls.Add(list);
+            Controls.Add(card);
+
+            int y = card.Bottom + D(20);
+            PillButton cancel = new PillButton(sc, L.T("cancel"), false, delegate { DialogResult = DialogResult.Cancel; Close(); });
+            cancel.Location = new Point(pad + cw - cancel.Width, y);
+            Controls.Add(cancel);
+            PillButton again = new PillButton(sc, L.T("refresh"), false, delegate { Fill(); });
+            again.Location = new Point(pad, y);
+            Controls.Add(again);
+            ClientSize = new Size(w, cancel.Bottom + D(24));
             Fill();
         }
 
         private void Fill()
         {
-            list.BeginUpdate();
-            list.Items.Clear();
+            list.SuspendLayout();
+            Control[] old = new Control[list.Controls.Count];
+            list.Controls.CopyTo(old, 0);
+            list.Controls.Clear();
+            foreach (Control c in old) c.Dispose();
             List<WindowInfo> wins = WindowTools.ListAppWindows(true);
             wins.Sort(delegate(WindowInfo a, WindowInfo b) { return string.Compare(a.Title, b.Title, StringComparison.CurrentCultureIgnoreCase); });
-            foreach (WindowInfo w in wins)
+            int rowH = D(56);
+            int width = list.Width - SystemInformation.VerticalScrollBarWidth - D(2);
+            if (wins.Count == 0)
             {
-                ListViewItem li = new ListViewItem(w.Title);
-                li.SubItems.Add(w.ProcessName);
-                li.Tag = w;
-                list.Items.Add(li);
+                Label none = Ui.Centered(L.T("pickNone"), Fonts.Body(14f * sc), Theme.P.Muted, Theme.P.Surface, list.Width, D(140));
+                list.Controls.Add(none);
             }
-            list.EndUpdate();
-            if (list.Items.Count > 0) list.Items[0].Selected = true;
+            for (int i = 0; i < wins.Count; i++)
+            {
+                WindowInfo info = wins[i];
+                PickRow r = new PickRow(sc, info.Title, info.ProcessName);
+                r.Bounds = new Rectangle(0, i * rowH, width, rowH);
+                r.Click += delegate { Selected = info; DialogResult = DialogResult.OK; Close(); };
+                list.Controls.Add(r);
+            }
+            list.ResumeLayout();
         }
 
-        private void Choose()
+        private sealed class PickRow : HoverRow
         {
-            if (list.SelectedItems.Count == 0) return;
-            Selected = (WindowInfo)list.SelectedItems[0].Tag;
-            DialogResult = DialogResult.OK;
-            Close();
+            private readonly string title, process;
+
+            public PickRow(float sc, string title, string process) : base(sc)
+            {
+                this.title = title;
+                this.process = process;
+                Cursor = Cursors.Hand;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                PaintBase(g);
+                Palette p = Theme.P;
+                Icons.Draw(g, Glyphs.Window, new RectangleF(D(14), (Height - D(22)) / 2f, D(22), D(22)), Hot ? p.Orange : p.Muted, 1.7f * Sc);
+                TextRenderer.DrawText(g, title, Fonts.Strong(14f * Sc), new Rectangle(D(50), D(8), Width - D(64), D(22)), p.Text,
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, process, Fonts.Body(12.5f * Sc), new Rectangle(D(50), D(30), Width - D(64), D(18)), p.Muted,
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
+            }
         }
     }
 }

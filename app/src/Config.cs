@@ -1,9 +1,9 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Windows.Forms;
-using System.Xml;
 using System.Xml.Serialization;
 
 namespace ScreenCycle
@@ -22,30 +22,21 @@ namespace ScreenCycle
         public int DurationSeconds = 30;
         public WindowMode Mode = WindowMode.Fullscreen;
         public bool RefreshOnShow = false;
-        /// <summary>For apps that draw their own title bar: 0 = hide it automatically, -1 = keep it, &gt;0 = pixels to cut off the top.</summary>
         public int TitleBarCrop = 0;
-
-        // Website
         public string Url = "";
         public BrowserKind Browser = BrowserKind.Auto;
-        /// <summary>Empty = a separate profile kept by ScreenCycle for this screen. Otherwise one of the browser's own profiles
-        /// (Chromium: profile folder name such as "Default"; Firefox: profile folder path), so the person stays signed in.</summary>
         public string BrowserProfile = "";
-
-        // Application
         public string Path = "";
         public string Arguments = "";
-
-        // Application (optional filter) + Window
         public string TitleContains = "";
         public string ProcessName = "";
 
         public RotationItem Clone()
         {
-            RotationItem c = (RotationItem)MemberwiseClone();
-            return c;
+            return (RotationItem)MemberwiseClone();
         }
 
+        [XmlIgnore]
         public string DisplayName
         {
             get
@@ -53,16 +44,17 @@ namespace ScreenCycle
                 if (!string.IsNullOrWhiteSpace(Name)) return Name.Trim();
                 switch (Kind)
                 {
-                    case ItemKind.Website: return string.IsNullOrWhiteSpace(Url) ? "Website" : Url;
-                    case ItemKind.Application: return string.IsNullOrWhiteSpace(Path) ? "Application" : System.IO.Path.GetFileNameWithoutExtension(Path);
+                    case ItemKind.Website: return string.IsNullOrWhiteSpace(Url) ? L.T("kindWebsite") : Url;
+                    case ItemKind.Application: return string.IsNullOrWhiteSpace(Path) ? L.T("kindApp") : System.IO.Path.GetFileNameWithoutExtension(Path);
                     default:
                         if (!string.IsNullOrWhiteSpace(TitleContains)) return TitleContains;
                         if (!string.IsNullOrWhiteSpace(ProcessName)) return ProcessName;
-                        return "Window";
+                        return L.T("kindWindow");
                 }
             }
         }
 
+        [XmlIgnore]
         public string TargetDescription
         {
             get
@@ -73,8 +65,8 @@ namespace ScreenCycle
                     case ItemKind.Application: return string.IsNullOrEmpty(Arguments) ? Path : Path + " " + Arguments;
                     default:
                         List<string> p = new List<string>();
-                        if (!string.IsNullOrWhiteSpace(TitleContains)) p.Add("title “" + TitleContains + "”");
-                        if (!string.IsNullOrWhiteSpace(ProcessName)) p.Add("process " + ProcessName);
+                        if (!string.IsNullOrWhiteSpace(TitleContains)) p.Add(L.F("targetTitle", TitleContains));
+                        if (!string.IsNullOrWhiteSpace(ProcessName)) p.Add(L.F("targetProcess", ProcessName));
                         return string.Join(", ", p.ToArray());
                 }
             }
@@ -97,32 +89,70 @@ namespace ScreenCycle
 
         public HotkeySpec Clone() { return (HotkeySpec)MemberwiseClone(); }
 
-        public override string ToString()
+        public string Serialize()
         {
-            if (IsEmpty) return "None";
+            if (IsEmpty) return "";
+            StringBuilder sb = new StringBuilder();
+            if (Ctrl) sb.Append("Ctrl+");
+            if (Alt) sb.Append("Alt+");
+            if (Shift) sb.Append("Shift+");
+            if (Win) sb.Append("Win+");
+            sb.Append(Key.ToString());
+            return sb.ToString();
+        }
+
+        public static HotkeySpec Parse(string text)
+        {
+            HotkeySpec h = new HotkeySpec();
+            if (string.IsNullOrWhiteSpace(text)) return h;
+            foreach (string part in text.Split('+'))
+            {
+                string s = part.Trim();
+                if (s.Equals("Ctrl", StringComparison.OrdinalIgnoreCase)) h.Ctrl = true;
+                else if (s.Equals("Alt", StringComparison.OrdinalIgnoreCase)) h.Alt = true;
+                else if (s.Equals("Shift", StringComparison.OrdinalIgnoreCase)) h.Shift = true;
+                else if (s.Equals("Win", StringComparison.OrdinalIgnoreCase)) h.Win = true;
+                else
+                {
+                    try { h.Key = (Keys)Enum.Parse(typeof(Keys), s, true); }
+                    catch { h.Key = Keys.None; }
+                }
+            }
+            return h;
+        }
+
+        public string Display()
+        {
+            if (IsEmpty) return L.T("none");
             StringBuilder sb = new StringBuilder();
             if (Ctrl) sb.Append("Ctrl + ");
             if (Alt) sb.Append("Alt + ");
-            if (Shift) sb.Append("Shift + ");
+            if (Shift) sb.Append(L.T("keyShift")).Append(" + ");
             if (Win) sb.Append("Win + ");
             sb.Append(KeyName(Key));
             return sb.ToString();
         }
 
+        public override string ToString() { return Serialize(); }
+
         public static string KeyName(Keys k)
         {
             switch (k)
             {
-                case Keys.Next: return "Page Down";
-                case Keys.Prior: return "Page Up";
+                case Keys.Next: return L.T("keyPageDown");
+                case Keys.Prior: return L.T("keyPageUp");
                 case Keys.Oemcomma: return ",";
                 case Keys.OemPeriod: return ".";
                 case Keys.OemMinus: return "-";
                 case Keys.Oemplus: return "+";
-                case Keys.Space: return "Space";
-                case Keys.Return: return "Enter";
+                case Keys.Space: return L.T("keySpace");
+                case Keys.Return: return L.T("keyEnter");
                 case Keys.Escape: return "Esc";
                 case Keys.Pause: return "Pause";
+                case Keys.Left: return L.T("keyLeft");
+                case Keys.Right: return L.T("keyRight");
+                case Keys.Up: return L.T("keyUp");
+                case Keys.Down: return L.T("keyDown");
             }
             if (k >= Keys.D0 && k <= Keys.D9) return ((char)('0' + (k - Keys.D0))).ToString();
             return k.ToString();
@@ -149,15 +179,17 @@ namespace ScreenCycle
             c.Exit = Exit.Clone();
             return c;
         }
+
+        public HotkeySpec[] All { get { return new[] { PauseResume, Next, Previous, StartStop, Settings, Exit }; } }
     }
 
     [XmlRoot("ScreenCycle")]
     public class AppConfig
     {
-        public int Version = 1;
+        public int Version = 2;
         public List<RotationItem> Items = new List<RotationItem>();
 
-        public string MonitorDevice = "";          // empty = primary
+        public string MonitorDevice = "";
         public TransitionKind Transition = TransitionKind.Crossfade;
         public int TransitionMs = 600;
         public int DefaultDurationSeconds = 30;
@@ -176,6 +208,9 @@ namespace ScreenCycle
         public bool ShowNotifications = false;
         public bool RelaunchClosedItems = true;
 
+        public string Language = "en";
+        public string Theme = "system";
+
         public HotkeySet Hotkeys = new HotkeySet();
 
         public AppConfig Clone()
@@ -187,77 +222,63 @@ namespace ScreenCycle
             return c;
         }
 
-        // ----- persistence -----
-
-        public static string DataDir
-        {
-            get
-            {
-                return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ScreenCycle");
-            }
-        }
-
-        private static string PortablePath
-        {
-            get { return System.IO.Path.Combine(Program.AppDir, "ScreenCycle.config.xml"); }
-        }
-
-        /// <summary>A config file next to the exe wins (portable mode); otherwise %LocalAppData%\ScreenCycle.</summary>
-        public static string ConfigPath
-        {
-            get
-            {
-                if (File.Exists(PortablePath)) return PortablePath;
-                return System.IO.Path.Combine(DataDir, "config.xml");
-            }
-        }
+        public static string FilePath { get { return Path.Combine(Program.DataDir, "settings.json"); } }
 
         public static AppConfig Load()
         {
-            string path = ConfigPath;
-            try
+            string path = FilePath;
+            if (File.Exists(path))
             {
-                if (File.Exists(path))
+                try { return LoadFrom(path); }
+                catch (Exception ex)
                 {
-                    XmlSerializer xs = new XmlSerializer(typeof(AppConfig));
-                    using (FileStream fs = File.OpenRead(path))
+                    Log.Error("Could not read settings " + path + ": " + ex.Message);
+                    try
                     {
-                        AppConfig c = (AppConfig)xs.Deserialize(fs);
-                        c.Normalize();
+                        string bak = path + ".broken-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                        File.Copy(path, bak, true);
+                        Log.Info("Broken settings backed up to " + bak);
+                    }
+                    catch { }
+                }
+            }
+            else
+            {
+                foreach (string old in LegacyPaths())
+                {
+                    if (!File.Exists(old)) continue;
+                    try
+                    {
+                        AppConfig c = LoadFrom(old);
+                        Log.Info("Settings moved from " + old);
+                        c.Save();
                         return c;
                     }
+                    catch (Exception ex) { Log.Warn("Old settings " + old + ": " + ex.Message); }
                 }
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Could not read config " + path + ": " + ex.Message);
-                try
-                {
-                    string bak = path + ".broken-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                    File.Copy(path, bak, true);
-                    Log.Info("Broken config backed up to " + bak);
-                }
-                catch { }
             }
             AppConfig d = new AppConfig();
+            if (System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "fr") d.Language = "fr";
             d.Normalize();
             return d;
         }
 
+        private static IEnumerable<string> LegacyPaths()
+        {
+            yield return Path.Combine(Program.AppDir, "ScreenCycle.config.xml");
+            if (!Program.Test) yield return Path.Combine(Program.LocalDir, "config.xml");
+        }
+
         public void Save()
         {
-            string path = ConfigPath;
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
+            SaveTo(FilePath);
+        }
+
+        public void SaveTo(string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
             string tmp = path + ".tmp";
-            XmlSerializer xs = new XmlSerializer(typeof(AppConfig));
-            XmlWriterSettings ws = new XmlWriterSettings();
-            ws.Indent = true;
-            ws.Encoding = new UTF8Encoding(false);
-            using (XmlWriter w = XmlWriter.Create(tmp, ws))
-            {
-                xs.Serialize(w, this);
-            }
-            // atomic-ish replace so a crash mid-write never leaves a half file
+            File.WriteAllText(tmp, Json.Write(ToJson(), true), new UTF8Encoding(false));
             if (File.Exists(path))
             {
                 try { File.Replace(tmp, path, null); return; }
@@ -266,24 +287,132 @@ namespace ScreenCycle
             File.Move(tmp, path);
         }
 
-        public void SaveTo(string path)
-        {
-            XmlSerializer xs = new XmlSerializer(typeof(AppConfig));
-            XmlWriterSettings ws = new XmlWriterSettings();
-            ws.Indent = true;
-            ws.Encoding = new UTF8Encoding(false);
-            using (XmlWriter w = XmlWriter.Create(path, ws)) xs.Serialize(w, this);
-        }
-
         public static AppConfig LoadFrom(string path)
         {
-            XmlSerializer xs = new XmlSerializer(typeof(AppConfig));
-            using (FileStream fs = File.OpenRead(path))
+            string text = File.ReadAllText(path, Encoding.UTF8).TrimStart('﻿', ' ', '\r', '\n', '\t');
+            AppConfig c;
+            if (text.StartsWith("<"))
             {
-                AppConfig c = (AppConfig)xs.Deserialize(fs);
-                c.Normalize();
-                return c;
+                XmlSerializer xs = new XmlSerializer(typeof(AppConfig));
+                using (StringReader r = new StringReader(text)) c = (AppConfig)xs.Deserialize(r);
             }
+            else c = FromJson(Json.Parse(text));
+            c.Normalize();
+            return c;
+        }
+
+        private JObj ToJson()
+        {
+            JObj hk = new JObj()
+                .Put("pauseResume", Hotkeys.PauseResume.Serialize())
+                .Put("next", Hotkeys.Next.Serialize())
+                .Put("previous", Hotkeys.Previous.Serialize())
+                .Put("startStop", Hotkeys.StartStop.Serialize())
+                .Put("open", Hotkeys.Settings.Serialize())
+                .Put("quit", Hotkeys.Exit.Serialize());
+            List<object> screens = new List<object>();
+            foreach (RotationItem i in Items)
+            {
+                screens.Add(new JObj()
+                    .Put("id", i.Id).Put("name", i.Name).Put("enabled", i.Enabled).Put("kind", i.Kind.ToString())
+                    .Put("seconds", i.DurationSeconds).Put("display", i.Mode.ToString()).Put("refresh", i.RefreshOnShow)
+                    .Put("titleBar", i.TitleBarCrop).Put("url", i.Url).Put("browser", i.Browser.ToString())
+                    .Put("profile", i.BrowserProfile).Put("path", i.Path).Put("arguments", i.Arguments)
+                    .Put("windowTitle", i.TitleContains).Put("process", i.ProcessName));
+            }
+            return new JObj()
+                .Put("version", Version)
+                .Put("language", Language)
+                .Put("theme", Theme)
+                .Put("monitor", MonitorDevice)
+                .Put("transition", Transition.ToString())
+                .Put("transitionMs", TransitionMs)
+                .Put("defaultSeconds", DefaultDurationSeconds)
+                .Put("startOnLaunch", StartRotationOnLaunch)
+                .Put("startWithWindows", StartWithWindows)
+                .Put("startupDelay", StartupDelaySeconds)
+                .Put("keepAwake", KeepScreenAwake)
+                .Put("pauseWhenUsed", PauseOnUserActivity)
+                .Put("resumeAfter", ResumeAfterIdleSeconds)
+                .Put("progressLine", ShowProgressBar)
+                .Put("movePointer", ParkMouseCursor)
+                .Put("hideTaskbar", AutoHideTaskbar)
+                .Put("closeOnQuit", CloseLaunchedAppsOnExit)
+                .Put("messages", ShowNotifications)
+                .Put("reopen", RelaunchClosedItems)
+                .Put("hotkeys", hk)
+                .Put("screens", screens);
+        }
+
+        private static T Enum<T>(string s, T fallback)
+        {
+            if (string.IsNullOrEmpty(s)) return fallback;
+            try { return (T)System.Enum.Parse(typeof(T), s, true); }
+            catch { return fallback; }
+        }
+
+        private static AppConfig FromJson(JObj o)
+        {
+            AppConfig c = new AppConfig();
+            if (o == null) return c;
+            c.Language = o.Str("language") == "fr" ? "fr" : "en";
+            string theme = o.Str("theme");
+            c.Theme = theme == "light" || theme == "dark" ? theme : "system";
+            c.MonitorDevice = o.Str("monitor") ?? "";
+            c.Transition = Enum(o.Str("transition"), c.Transition);
+            c.TransitionMs = o.Int("transitionMs", c.TransitionMs);
+            c.DefaultDurationSeconds = o.Int("defaultSeconds", c.DefaultDurationSeconds);
+            c.StartRotationOnLaunch = o.Bool("startOnLaunch", c.StartRotationOnLaunch);
+            c.StartWithWindows = o.Bool("startWithWindows", c.StartWithWindows);
+            c.StartupDelaySeconds = o.Int("startupDelay", c.StartupDelaySeconds);
+            c.KeepScreenAwake = o.Bool("keepAwake", c.KeepScreenAwake);
+            c.PauseOnUserActivity = o.Bool("pauseWhenUsed", c.PauseOnUserActivity);
+            c.ResumeAfterIdleSeconds = o.Int("resumeAfter", c.ResumeAfterIdleSeconds);
+            c.ShowProgressBar = o.Bool("progressLine", c.ShowProgressBar);
+            c.ParkMouseCursor = o.Bool("movePointer", c.ParkMouseCursor);
+            c.AutoHideTaskbar = o.Bool("hideTaskbar", c.AutoHideTaskbar);
+            c.CloseLaunchedAppsOnExit = o.Bool("closeOnQuit", c.CloseLaunchedAppsOnExit);
+            c.ShowNotifications = o.Bool("messages", c.ShowNotifications);
+            c.RelaunchClosedItems = o.Bool("reopen", c.RelaunchClosedItems);
+            object hv;
+            JObj hk = o.TryGetValue("hotkeys", out hv) ? hv as JObj : null;
+            if (hk != null)
+            {
+                if (hk.ContainsKey("pauseResume")) c.Hotkeys.PauseResume = HotkeySpec.Parse(hk.Str("pauseResume"));
+                if (hk.ContainsKey("next")) c.Hotkeys.Next = HotkeySpec.Parse(hk.Str("next"));
+                if (hk.ContainsKey("previous")) c.Hotkeys.Previous = HotkeySpec.Parse(hk.Str("previous"));
+                if (hk.ContainsKey("startStop")) c.Hotkeys.StartStop = HotkeySpec.Parse(hk.Str("startStop"));
+                if (hk.ContainsKey("open")) c.Hotkeys.Settings = HotkeySpec.Parse(hk.Str("open"));
+                if (hk.ContainsKey("quit")) c.Hotkeys.Exit = HotkeySpec.Parse(hk.Str("quit"));
+            }
+            object sv;
+            IList screens = o.TryGetValue("screens", out sv) ? sv as IList : null;
+            if (screens != null)
+            {
+                foreach (object x in screens)
+                {
+                    JObj s = x as JObj;
+                    if (s == null) continue;
+                    RotationItem i = new RotationItem();
+                    i.Id = s.Str("id") ?? i.Id;
+                    i.Name = s.Str("name") ?? "";
+                    i.Enabled = s.Bool("enabled", true);
+                    i.Kind = Enum(s.Str("kind"), ItemKind.Website);
+                    i.DurationSeconds = s.Int("seconds", 30);
+                    i.Mode = Enum(s.Str("display"), WindowMode.Fullscreen);
+                    i.RefreshOnShow = s.Bool("refresh", false);
+                    i.TitleBarCrop = s.Int("titleBar", 0);
+                    i.Url = s.Str("url") ?? "";
+                    i.Browser = Enum(s.Str("browser"), BrowserKind.Auto);
+                    i.BrowserProfile = s.Str("profile") ?? "";
+                    i.Path = s.Str("path") ?? "";
+                    i.Arguments = s.Str("arguments") ?? "";
+                    i.TitleContains = s.Str("windowTitle") ?? "";
+                    i.ProcessName = s.Str("process") ?? "";
+                    c.Items.Add(i);
+                }
+            }
+            return c;
         }
 
         public void Normalize()
@@ -309,23 +438,24 @@ namespace ScreenCycle
                 if (i.Arguments == null) i.Arguments = "";
                 if (i.TitleContains == null) i.TitleContains = "";
                 if (i.ProcessName == null) i.ProcessName = "";
+                if (i.BrowserProfile == null) i.BrowserProfile = "";
             }
             if (TransitionMs < 0) TransitionMs = 0;
             if (TransitionMs > 5000) TransitionMs = 5000;
             if (ResumeAfterIdleSeconds < 1) ResumeAfterIdleSeconds = 1;
             if (StartupDelaySeconds < 0) StartupDelaySeconds = 0;
+            if (DefaultDurationSeconds < 1) DefaultDurationSeconds = 1;
             if (MonitorDevice == null) MonitorDevice = "";
+            if (Language != "fr") Language = "en";
+            if (Theme != "light" && Theme != "dark") Theme = "system";
+            Version = 2;
         }
     }
 
     internal static class Log
     {
         private static readonly object Gate = new object();
-
-        public static string LogPath
-        {
-            get { return System.IO.Path.Combine(AppConfig.DataDir, "ScreenCycle.log"); }
-        }
+        private static string cleanedFor;
 
         public static void Info(string msg) { Write("INFO ", msg); }
         public static void Warn(string msg) { Write("WARN ", msg); }
@@ -337,15 +467,18 @@ namespace ScreenCycle
             {
                 lock (Gate)
                 {
-                    Directory.CreateDirectory(AppConfig.DataDir);
-                    FileInfo fi = new FileInfo(LogPath);
-                    if (fi.Exists && fi.Length > 1024 * 1024)
+                    string dir = Program.LogsDir;
+                    if (dir == null) return;
+                    Directory.CreateDirectory(dir);
+                    string day = DateTime.Now.ToString("yyyy-MM-dd");
+                    if (cleanedFor != day)
                     {
-                        string old = LogPath + ".old";
-                        if (File.Exists(old)) File.Delete(old);
-                        File.Move(LogPath, old);
+                        cleanedFor = day;
+                        foreach (string f in Directory.GetFiles(dir, "ScreenCycle-*.log"))
+                            if (File.GetLastWriteTime(f) < DateTime.Now.AddDays(-14)) File.Delete(f);
                     }
-                    File.AppendAllText(LogPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + level + " " + msg + Environment.NewLine);
+                    File.AppendAllText(Path.Combine(dir, "ScreenCycle-" + day + ".log"),
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + level + " " + msg + Environment.NewLine, Encoding.UTF8);
                 }
             }
             catch { }

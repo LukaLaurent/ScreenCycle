@@ -179,6 +179,7 @@ namespace ScreenCycle
         [DllImport("user32.dll")] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
         [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int pid);
+        [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
         [DllImport("user32.dll")] public static extern bool LockSetForegroundWindow(uint code);
 
         [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr64(IntPtr h, int idx);
@@ -211,6 +212,40 @@ namespace ScreenCycle
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hWnd, string app, string idList);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hWnd, int attr, ref int value, int size);
+        [DllImport("user32.dll")] public static extern short GetKeyState(int key);
+        [DllImport("user32.dll")] public static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+        [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT p, uint flags);
+        [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
+
+        public const int WM_NCLBUTTONDOWN = 0xA1, HTCAPTION = 2, WM_DPICHANGED = 0x2E0;
+
+        public static float ScaleAt(System.Drawing.Point pt)
+        {
+            try
+            {
+                POINT p = new POINT();
+                p.X = pt.X;
+                p.Y = pt.Y;
+                IntPtr m = MonitorFromPoint(p, 2);
+                uint dx, dy;
+                if (GetDpiForMonitor(m, 0, out dx, out dy) == 0 && dx > 0) return dx / 96f;
+            }
+            catch { }
+            return 1f;
+        }
+
+        public static float ScaleAtCursor()
+        {
+            return ScaleAt(System.Windows.Forms.Cursor.Position);
+        }
+
+        public static void Drag(IntPtr hwnd)
+        {
+            ReleaseCapture();
+            SendMessage(hwnd, WM_NCLBUTTONDOWN, new IntPtr(HTCAPTION), IntPtr.Zero);
+        }
 
         public static uint IdleMilliseconds()
         {

@@ -4,11 +4,8 @@ using System.Runtime.InteropServices;
 
 namespace ScreenCycle
 {
-    /// <summary>Keeps the Windows taskbar out of the way of the rotation.</summary>
     internal static class Taskbar
     {
-        // ------------------------------------------------------------------ "this window is fullscreen" hint
-
         [ComImport, Guid("602D4995-B13A-429b-A66E-1935E44F4317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface ITaskbarList2
         {
@@ -23,7 +20,6 @@ namespace ScreenCycle
         private static ITaskbarList2 list;
         private static bool listFailed;
 
-        /// <summary>Tells the taskbar that this window is a fullscreen window, so it drops behind it when the window is active.</summary>
         public static void MarkFullscreen(IntPtr hwnd, bool fullscreen)
         {
             if (hwnd == IntPtr.Zero || listFailed) return;
@@ -43,8 +39,6 @@ namespace ScreenCycle
                 Log.Warn("Taskbar fullscreen hint unavailable: " + ex.Message);
             }
         }
-
-        // ------------------------------------------------------------------ auto-hide while rotating
 
         [StructLayout(LayoutKind.Sequential)]
         private struct APPBARDATA
@@ -69,7 +63,6 @@ namespace ScreenCycle
         private const uint ABM_GETTASKBARPOS = 5;
         public const uint EdgeLeft = 0, EdgeTop = 1, EdgeRight = 2, EdgeBottom = 3;
 
-        /// <summary>Which side of the screen the taskbar is on (bottom if unknown).</summary>
         public static uint Edge()
         {
             try
@@ -81,10 +74,9 @@ namespace ScreenCycle
             return EdgeBottom;
         }
 
-        /// <summary>Written while we have auto-hide switched on, so a crash or power cut can be undone at next start.</summary>
         private static string MarkerPath
         {
-            get { return Path.Combine(AppConfig.DataDir, "taskbar-autohide.flag"); }
+            get { return Path.Combine(Program.LocalDir, "taskbar-autohide.flag"); }
         }
 
         private static APPBARDATA Data()
@@ -109,22 +101,20 @@ namespace ScreenCycle
             SHAppBarMessage(ABM_SETSTATE, ref d);
         }
 
-        /// <summary>Switches the taskbar to "automatically hide" (only if it was not already).</summary>
         public static void BeginAutoHide()
         {
             if (weTurnedItOn) return;
             try
             {
-                if (IsAutoHide()) return; // the user already has it: leave their setting alone
+                if (IsAutoHide()) return;
                 SetAutoHide(true);
                 weTurnedItOn = true;
-                try { Directory.CreateDirectory(AppConfig.DataDir); File.WriteAllText(MarkerPath, "1"); } catch { }
+                try { Directory.CreateDirectory(Program.LocalDir); File.WriteAllText(MarkerPath, "1"); } catch { }
                 Log.Info("Taskbar set to auto-hide while rotating");
             }
             catch (Exception ex) { Log.Warn("Taskbar auto-hide: " + ex.Message); }
         }
 
-        /// <summary>Gives the taskbar its normal behaviour back.</summary>
         public static void EndAutoHide()
         {
             if (!weTurnedItOn) return;
@@ -138,7 +128,6 @@ namespace ScreenCycle
             try { File.Delete(MarkerPath); } catch { }
         }
 
-        /// <summary>At start-up: undo an auto-hide left over from a crash.</summary>
         public static void RepairAfterCrash()
         {
             try

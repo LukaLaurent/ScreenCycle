@@ -11,14 +11,14 @@ namespace ScreenCycle
     {
         public string Exe;
         public string Args;
-        public string ProcessName;   // used to recognise its windows
-        public bool SelfFullscreen;  // the browser itself handles fullscreen (kiosk)
-        public bool UserProfile;     // opens in the person's own browser profile (may join a browser that is already running)
+        public string ProcessName;
+        public bool SelfFullscreen;
+        public bool UserProfile;
     }
 
     internal class BrowserProfileInfo
     {
-        public string Id;     // Chromium: profile folder name; Firefox: full profile path
+        public string Id;
         public string Label;
     }
 
@@ -127,10 +127,10 @@ namespace ScreenCycle
             {
                 case BrowserKind.Auto:
                     string p = Find(BrowserKind.Auto);
-                    return p == null ? "Automatic (no supported browser found!)" : "Automatic (" + Pretty(KindOfExe(p)) + ")";
-                case BrowserKind.Default: return "System default browser (no kiosk)";
+                    return p == null ? L.T("brNone") : L.F("brAuto", Pretty(KindOfExe(p)));
+                case BrowserKind.Default: return L.T("brDefault");
                 default:
-                    return Pretty(kind) + (Find(kind) == null ? "  (not installed)" : "");
+                    return Pretty(kind) + (Find(kind) == null ? " " + L.T("brMissing") : "");
             }
         }
 
@@ -148,7 +148,7 @@ namespace ScreenCycle
 
         public static string ProfileDir(RotationItem item)
         {
-            return Path.Combine(AppConfig.DataDir, "profiles", item.Id);
+            return Path.Combine(Program.LocalDir, "profiles", item.Id);
         }
 
         private static string Q(string s)
@@ -169,7 +169,6 @@ namespace ScreenCycle
             return url;
         }
 
-        /// <summary>Builds the launch command for a website item. Returns null when no browser is available (caller falls back to shell).</summary>
         public static BrowserLaunch Build(RotationItem item, Rectangle bounds)
         {
             if (item.Browser == BrowserKind.Default) return null;
@@ -200,7 +199,6 @@ namespace ScreenCycle
             }
             else
             {
-                // Chromium family (Edge, Chrome, Brave)
                 a.Append("--user-data-dir=").Append(Q(profile)).Append(' ');
                 a.Append("--no-first-run --no-default-browser-check --disable-session-crashed-bubble --hide-crash-restore-bubble ");
                 a.Append("--disable-features=Translate,msEdgeSidebarV2,msUndersideButton,TranslateUI --disable-infobars ");
@@ -223,12 +221,6 @@ namespace ScreenCycle
             return bl;
         }
 
-        /// <summary>
-        /// Opens the site with one of the person's own browser profiles, so they are signed in (Google, YouTube...).
-        /// The browser may already be running with that profile: then only a new window is added to it, and kiosk
-        /// switches would be ignored. So it opens as a clean app window (Chromium) / new window (Firefox), and
-        /// ScreenCycle makes it fullscreen afterwards with the browser's own F11.
-        /// </summary>
         private static BrowserLaunch BuildForUserProfile(RotationItem item, string exe, BrowserKind kind, string url, Rectangle bounds)
         {
             BrowserLaunch bl = new BrowserLaunch();
@@ -265,7 +257,6 @@ namespace ScreenCycle
             }
         }
 
-        /// <summary>The browser that a setting really means (Auto resolved to the installed one).</summary>
         public static BrowserKind Resolve(BrowserKind kind)
         {
             if (kind == BrowserKind.Default) return BrowserKind.Default;
@@ -285,7 +276,6 @@ namespace ScreenCycle
             catch { return false; }
         }
 
-        /// <summary>The person's own profiles of this browser (empty if none / not supported).</summary>
         public static List<BrowserProfileInfo> ListProfiles(BrowserKind kind)
         {
             List<BrowserProfileInfo> list = new List<BrowserProfileInfo>();
@@ -305,7 +295,6 @@ namespace ScreenCycle
             string state = Path.Combine(ud, "Local State");
             if (File.Exists(state))
             {
-                // read a copy: the browser may have the file open
                 string json;
                 using (FileStream fs = new FileStream(state, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 using (StreamReader r = new StreamReader(fs)) json = r.ReadToEnd();

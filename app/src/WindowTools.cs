@@ -16,12 +16,12 @@ namespace ScreenCycle
         public string Title;
         public string ClassName;
         public uint Pid;
-        public string ProcessName;   // without .exe
+        public string ProcessName;
         public string ProcessPath;
 
         public override string ToString()
         {
-            return Title + "  —  " + ProcessName;
+            return Title + "  ·  " + ProcessName;
         }
     }
 
@@ -29,7 +29,6 @@ namespace ScreenCycle
     {
         private static readonly uint OwnPid = (uint)Process.GetCurrentProcess().Id;
 
-        /// <summary>Windows that would show in Alt+Tab (top-level, visible, not tool windows, not cloaked), excluding our own.</summary>
         public static List<WindowInfo> ListAppWindows(bool withProcessInfo)
         {
             List<WindowInfo> list = new List<WindowInfo>();
@@ -136,7 +135,6 @@ namespace ScreenCycle
             return string.IsNullOrEmpty(p) ? "" : Path.GetFileNameWithoutExtension(p);
         }
 
-        /// <summary>Returns pid -> parent pid for every running process.</summary>
         public static Dictionary<uint, uint> ParentMap()
         {
             Dictionary<uint, uint> map = new Dictionary<uint, uint>();
@@ -156,7 +154,6 @@ namespace ScreenCycle
             return map;
         }
 
-        /// <summary>True if pid is root or a descendant of root.</summary>
         public static bool IsInTree(uint pid, uint root, Dictionary<uint, uint> parents)
         {
             if (root == 0) return false;
@@ -171,13 +168,8 @@ namespace ScreenCycle
             return false;
         }
 
-        // ------------------------------------------------------------------ activation
-
         private static void NudgeInput()
         {
-            // Input sent by our process makes Windows treat us as the source of the last input event,
-            // which is what lets SetForegroundWindow succeed while someone uses another app.
-            // A zero-length mouse move plus a press of an unassigned key (0xE8): no app reacts to either.
             Native.INPUT[] inp = new Native.INPUT[3];
             inp[0].type = Native.INPUT_MOUSE;
             inp[0].u.mi.dwFlags = Native.MOUSEEVENTF_MOVE;
@@ -248,8 +240,6 @@ namespace ScreenCycle
             Native.SendInput(2, inp, Marshal.SizeOf(typeof(Native.INPUT)));
         }
 
-        // ------------------------------------------------------------------ placement
-
         public static Rectangle GetRect(IntPtr h)
         {
             Native.RECT r;
@@ -269,21 +259,16 @@ namespace ScreenCycle
         private const int DWMWA_CAPTION_BUTTON_BOUNDS = 5;
         private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
 
-        /// <summary>
-        /// True when the app draws its own title bar inside the client area (new Notepad, Chrome-style apps, Office, Terminal...).
-        /// Removing the frame of those windows garbles them, so they are positioned instead.
-        /// </summary>
         public static bool HasCustomFrame(IntPtr h)
         {
             long style = Native.GetWindowLong(h, Native.GWL_STYLE);
-            if ((style & Native.WS_CAPTION) != Native.WS_CAPTION) return false; // no standard caption at all
+            if ((style & Native.WS_CAPTION) != Native.WS_CAPTION) return false;
             Rectangle win = GetRect(h);
             Native.POINT p = new Native.POINT();
             if (!ClientToScreen(h, ref p)) return false;
-            return p.Y - win.Top < 8; // a standard caption pushes the client area down by ~30 px or more
+            return p.Y - win.Top < 8;
         }
 
-        /// <summary>Height of the app-drawn title bar, from the caption-button area DWM knows about (0 when unknown).</summary>
         public static int CustomCaptionHeight(IntPtr h)
         {
             Native.RECT r;
@@ -296,10 +281,6 @@ namespace ScreenCycle
             return 0;
         }
 
-        /// <summary>
-        /// Makes a window fill the monitor. Classic windows lose their frame; windows with an app-drawn title bar are
-        /// stretched over the monitor (invisible borders compensated) with their title bar pushed above the top edge.
-        /// </summary>
         public static void FitFullscreen(IntPtr h, Rectangle bounds, int cropTop, ref int cachedCaption)
         {
             if (Native.IsIconic(h) || Native.IsZoomed(h)) Native.ShowWindow(h, Native.SW_RESTORE);
@@ -317,11 +298,11 @@ namespace ScreenCycle
             int padT = Math.Max(0, frame.Top - win.Top), padB = Math.Max(0, win.Bottom - frame.Bottom);
 
             int crop = cropTop;
-            if (crop < 0) crop = 0;          // "don't hide the title bar"
+            if (crop < 0) crop = 0;
             else if (crop == 0)
             {
                 int cap = CustomCaptionHeight(h);
-                if (cap > 0) cachedCaption = cap; // the value is only reliable while the window still has its normal layout
+                if (cap > 0) cachedCaption = cap;
                 crop = cachedCaption;
             }
             Rectangle target = Rectangle.FromLTRB(bounds.Left - padL, bounds.Top - padT - crop, bounds.Right + padR, bounds.Bottom + padB);
@@ -330,7 +311,6 @@ namespace ScreenCycle
                     Native.SWP_NOOWNERZORDER | Native.SWP_SHOWWINDOW | Native.SWP_FRAMECHANGED);
         }
 
-        /// <summary>Removes the frame and stretches the window over the monitor.</summary>
         public static void MakeBorderless(IntPtr h, Rectangle bounds)
         {
             if (Native.IsIconic(h) || Native.IsZoomed(h)) Native.ShowWindow(h, Native.SW_RESTORE);
@@ -347,7 +327,6 @@ namespace ScreenCycle
             }
         }
 
-        /// <summary>Moves a (normal, framed) window onto the given monitor if it is somewhere else.</summary>
         public static void MoveOnto(IntPtr h, Rectangle bounds)
         {
             Rectangle r = GetRect(h);
@@ -358,7 +337,6 @@ namespace ScreenCycle
             Native.SetWindowPos(h, IntPtr.Zero, bounds.X + 40, bounds.Y + 40, w, hgt, Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
         }
 
-        /// <summary>Maximizes the window on the given monitor.</summary>
         public static void MaximizeOn(IntPtr h, Rectangle bounds)
         {
             Rectangle cur = GetRect(h);
@@ -375,13 +353,12 @@ namespace ScreenCycle
             Native.ShowWindow(h, Native.SW_SHOWMAXIMIZED);
         }
 
-        /// <summary>For windows that are already fullscreen on their own (browser kiosk): just make sure they sit on the right monitor.</summary>
         public static void EnsureCoversMonitor(IntPtr h, Rectangle bounds)
         {
             Rectangle cur = GetRect(h);
             if (cur == bounds) return;
             Point center = new Point(cur.X + cur.Width / 2, cur.Y + cur.Height / 2);
-            if (bounds.Contains(center) && cur.Contains(bounds)) return; // already covers it
+            if (bounds.Contains(center) && cur.Contains(bounds)) return;
             Native.SetWindowPos(h, Native.HWND_TOP, bounds.X, bounds.Y, bounds.Width, bounds.Height,
                 Native.SWP_NOOWNERZORDER | Native.SWP_NOACTIVATE);
         }
@@ -408,7 +385,6 @@ namespace ScreenCycle
         }
     }
 
-    /// <summary>Remembers when we injected input ourselves so "pause on user activity" ignores it.</summary>
     internal static class SyntheticInput
     {
         private static int lastTick;

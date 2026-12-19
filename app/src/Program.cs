@@ -1,261 +1,263 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 [assembly: AssemblyTitle("ScreenCycle")]
 [assembly: AssemblyDescription("Rotates apps and websites on a display screen")]
 [assembly: AssemblyProduct("ScreenCycle")]
-[assembly: AssemblyCopyright("Copyright © 2026 NovaFox")]
 [assembly: AssemblyCompany("NovaFox")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace ScreenCycle
 {
     public static class Program
     {
-        private const string MutexName = "Local\\ScreenCycle-6f1c1c2e-instance";
-        private const string ShowEventName = "Local\\ScreenCycle-6f1c1c2e-show";
-        private const string ExitEventName = "Local\\ScreenCycle-6f1c1c2e-exit";
+        internal static readonly bool Test = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SCREENCYCLE_HOME"));
+        private static readonly string Id = "Local\\ScreenCycle-6f1c1c2e-instance" + (Test ? "-test" : "");
+        private static string ShowEvent { get { return Id + "-show"; } }
+        private static string ExitEvent { get { return Id + "-exit"; } }
 
-        /// <summary>Set when ScreenCycle runs from ScreenCycle.ps1 (in-memory, via Windows PowerShell) instead of the exe.</summary>
-        internal static string HostScript;
+        internal static string Script;
+        internal static string AppDir;
+        internal static string Root;
+        internal static Form Splash;
 
         public static string Version
         {
             get { Version v = typeof(Program).Assembly.GetName().Version; return v.Major + "." + v.Minor + "." + v.Build; }
         }
 
-        /// <summary>Folder holding ScreenCycle.exe or ScreenCycle.ps1.</summary>
-        internal static string AppDir
+        internal static string AppRoot { get { return AppDir == null ? null : Path.GetDirectoryName(AppDir); } }
+        internal static string DataDir { get { return Root == null ? null : Path.Combine(Root, "data"); } }
+        internal static string LogsDir { get { return Root == null ? null : Path.Combine(Root, "logs"); } }
+        internal static string AssetsDir { get { return AppRoot == null ? null : Path.Combine(AppRoot, "assets"); } }
+        internal static string LocalDir
         {
             get
             {
-                if (HostScript != null) return Path.GetDirectoryName(HostScript);
-                return AppDomain.CurrentDomain.BaseDirectory;
+                if (Test) return Path.Combine(DataDir, "local");
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ScreenCycle");
             }
         }
 
-        /// <summary>Command line that starts ScreenCycle again (used for "start with Windows" and shortcuts).</summary>
-        internal static string LaunchCommand
+        internal static string LauncherExe { get { return Path.Combine(Environment.SystemDirectory, "conhost.exe"); } }
+
+        internal static string ArgsFor(string script)
         {
-            get
-            {
-                if (HostScript == null) return "\"" + Application.ExecutablePath + "\"";
-                return "\"" + LauncherExe + "\" " + LauncherArgs;
-            }
+            return "--headless \"" + Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe") +
+                   "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"";
         }
 
-        internal static string LauncherExe
+        internal static string LaunchCommand { get { return "\"" + LauncherExe + "\" " + ArgsFor(Script); } }
+
+        internal static void OpenPath(string path)
         {
-            get
-            {
-                if (HostScript == null) return Application.ExecutablePath;
-                return Path.Combine(Environment.SystemDirectory, "conhost.exe");
-            }
+            try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
+            catch (Exception ex) { Log.Warn("Could not open " + path + ": " + ex.Message); }
         }
 
-        internal static string LauncherArgs
-        {
-            get
-            {
-                if (HostScript == null) return "";
-                string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
-                return "--headless \"" + ps + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + HostScript + "\"";
-            }
-        }
-
-        internal static string LaunchIdentity
-        {
-            get { return HostScript ?? Application.ExecutablePath; }
-        }
-
-        [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
-        [DllImport("kernel32.dll")] private static extern IntPtr GetConsoleWindow();
-
-        /// <summary>Entry point used by ScreenCycle.ps1.</summary>
-        public static int RunFromScript(string scriptPath, string[] args)
-        {
-            HostScript = Path.GetFullPath(scriptPath);
-            args = args ?? new string[0];
-            bool install = args.Length > 0 && args[0] == "--install";
-            if (!install)
-            {
-                // started with "Run with PowerShell": hide the console window
-                IntPtr con = GetConsoleWindow();
-                if (con != IntPtr.Zero) Native.ShowWindow(con, Native.SW_HIDE);
-            }
-            return Main(args);
-        }
-
-        private static bool IsRunning()
-        {
-            try { using (Mutex m = Mutex.OpenExisting(MutexName)) return true; }
-            catch { return false; }
-        }
-
-        private static void Signal(string eventName)
+        internal static Image LoadNova()
         {
             try
             {
-                using (EventWaitHandle ev = EventWaitHandle.OpenExisting(eventName)) ev.Set();
+                string f = Path.Combine(AssetsDir, "nova.png");
+                if (File.Exists(f)) return Image.FromStream(new MemoryStream(File.ReadAllBytes(f)));
             }
             catch { }
+            return null;
         }
-        [STAThread]
-        public static int Main(string[] args)
+
+        public static int RunFromScript(string scriptPath, string[] args, object splash)
         {
-            try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { } // per-monitor v2 (no-op if the manifest already did it)
+            Script = Path.GetFullPath(scriptPath);
+            AppDir = Path.GetDirectoryName(Script);
+            Splash = splash as Form;
+            string home = Environment.GetEnvironmentVariable("SCREENCYCLE_HOME");
+            Root = string.IsNullOrEmpty(home) ? AppRoot : home;
+            try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
+            try { return Run(new List<string>(args ?? new string[0])); }
+            finally { CloseSplash(); }
+        }
 
-            bool autostart = false, openSettings = false, noStart = false, exitOther = false;
-            foreach (string a in args)
+        private static int Run(List<string> a)
+        {
+            if (a.Contains("--exit")) { Signal(ExitEvent); return 0; }
+            int render = a.IndexOf("--render-ui");
+            if (render >= 0 && render + 1 < a.Count) { DevTools.RenderUi(a[render + 1]); return 0; }
+            int assets = a.IndexOf("--write-assets");
+            if (assets >= 0 && assets + 1 < a.Count) { Install.WriteAssets(a[assets + 1]); return 0; }
+            if (a.Contains("--selftest")) return DevTools.InstallTest();
+
+            bool autostart = a.Contains("--autostart");
+            bool openWindow = a.Contains("--settings");
+            bool noStart = a.Contains("--no-start");
+
+            try { Application.EnableVisualStyles(); } catch { }
+            try { Application.SetCompatibleTextRenderingDefault(false); } catch { }
+            try { Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException); } catch { }
+            Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e) { Log.Error("Unhandled: " + e.Exception); };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e) { Log.Error("Fatal: " + e.ExceptionObject); };
+
+            if (a.Contains("--uninstall"))
             {
-                string s = a.ToLowerInvariant();
-                if (s == "--autostart") autostart = true;
-                else if (s == "--settings") openSettings = true;
-                else if (s == "--no-start") noStart = true;
-                else if (s == "--exit") exitOther = true;
-            }
-            if (args.Length == 2 && args[0] == "--write-icon")
-            {
-                IconFactory.WriteIco(args[1]);
+                CloseSplash();
+                AppConfig c = AppConfig.Load();
+                L.Lang = c.Language;
+                Theme.Apply(c.Theme);
+                if (!Dialogs.Confirm(null, L.T("uninstallTitle"), L.T("uninstallAsk"), L.T("uninstall"), true)) return 0;
+                Signal(ExitEvent);
+                WaitGone(10000);
+                Install.Uninstall();
+                Dialogs.Info(null, L.T("uninstallTitle"), L.T("uninstallDone"));
                 return 0;
             }
-            if (args.Length == 2 && args[0] == "--render-ui")
+
+            if (a.Contains("--wait")) WaitGone(10000);
+
+            if (IsRunning())
             {
-                Application.EnableVisualStyles();
-                DevTools.RenderUi(args[1]);
+                CloseSplash();
+                if (!autostart) Signal(ShowEvent);
                 return 0;
             }
-            if (args.Length >= 1 && args[0] == "--install")
+
+            AppConfig cfg = AppConfig.Load();
+            L.Lang = cfg.Language;
+            Theme.Apply(cfg.Theme);
+
+            if (!autostart && Install.NeedsWelcome)
             {
-                Shortcuts.Install(true);
-                return 0;
-            }
-            if (args.Length >= 1 && args[0] == "--welcome")
-            {
-                // ScreenCycle.cmd: the small launch / set-up window first
-                Application.EnableVisualStyles();
-                try { Application.SetCompatibleTextRenderingDefault(false); } catch { }
-                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-                WelcomeChoice choice = WelcomeForm.Run(IsRunning());
-                if (choice == WelcomeChoice.None) return 0;
-                if (choice != WelcomeChoice.Launch)
+                CloseSplash();
+                string installed;
+                DialogResult r = WelcomeForm.Ask(cfg, out installed);
+                if (r != DialogResult.OK) return 0;
+                if (installed != null)
                 {
-                    Signal(choice == WelcomeChoice.Stop ? ExitEventName : ShowEventName);
+                    Install.Launch(installed);
                     return 0;
                 }
-                // Launch: carry on below in this same process
+                cfg = AppConfig.Load();
+                openWindow = true;
             }
 
-            bool createdNew;
-            using (Mutex mutex = new Mutex(true, MutexName, out createdNew))
+            bool created;
+            using (Mutex mutex = new Mutex(true, Id, out created))
             {
-                if (!createdNew || exitOther)
+                if (!created)
                 {
-                    // Already running: ask the running copy to open its settings window (or to exit).
-                    Signal(exitOther ? ExitEventName : ShowEventName);
+                    CloseSplash();
+                    if (!autostart) Signal(ShowEvent);
                     return 0;
                 }
-
-                Application.EnableVisualStyles();
-                try { Application.SetCompatibleTextRenderingDefault(false); } catch { }
-                try { Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException); } catch { } // already set if the welcome window ran
-                Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e) { Log.Error("Unhandled UI exception: " + e.Exception); };
-                AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e) { Log.Error("Fatal: " + e.ExceptionObject); };
-
-                Log.Info("ScreenCycle " + Version + " starting" + (autostart ? " (autostart)" : "") +
-                    (HostScript != null ? " [script]" : " [exe]") + ", config: " + AppConfig.ConfigPath);
-                AppConfig cfg = AppConfig.Load();
+                Log.Info("ScreenCycle " + Version + " starting" + (autostart ? " (autostart)" : "") + ", settings " + AppConfig.FilePath);
                 Taskbar.RepairAfterCrash();
-
-                using (EventWaitHandle showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
-                using (EventWaitHandle exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName))
+                Install.RefreshIcon();
+                using (EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEvent))
+                using (EventWaitHandle exit = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEvent))
                 {
-                    TrayApp app = new TrayApp(cfg, autostart, openSettings, noStart);
-                    RegisteredWaitHandle wait = ThreadPool.RegisterWaitForSingleObject(showEvent, delegate
+                    TrayApp app = new TrayApp(cfg, autostart, openWindow, noStart, false);
+                    Thread watcher = new Thread(delegate()
                     {
-                        app.InvokeOnUi(delegate { app.ShowSettings(); });
-                    }, null, -1, false);
-                    RegisteredWaitHandle waitExit = ThreadPool.RegisterWaitForSingleObject(exitEvent, delegate
-                    {
-                        app.InvokeOnUi(delegate { app.ExitApp(); });
-                    }, null, -1, true);
+                        try
+                        {
+                            WaitHandle[] handles = { show, exit };
+                            while (true)
+                            {
+                                int i = WaitHandle.WaitAny(handles);
+                                if (i == 0) app.InvokeOnUi(delegate { app.OpenWindow(); });
+                                else { app.InvokeOnUi(app.ExitApp); return; }
+                            }
+                        }
+                        catch { }
+                    });
+                    watcher.IsBackground = true;
+                    watcher.Start();
+                    CloseSplash();
                     Application.Run(app);
-                    wait.Unregister(null);
-                    waitExit.Unregister(null);
                 }
                 Log.Info("ScreenCycle stopped");
             }
             return 0;
         }
-    }
 
-    /// <summary>Start menu / desktop shortcuts (so the script version starts without any console window).</summary>
-    internal static class Shortcuts
-    {
-        public static string IconPath
+        internal static void CloseSplash()
         {
-            get { return Path.Combine(AppConfig.DataDir, "ScreenCycle.ico"); }
+            Form s = Splash;
+            Splash = null;
+            if (s == null) return;
+            try { s.Close(); s.Dispose(); } catch { }
         }
 
-        public static string StartMenuPath
+        internal static bool IsRunning()
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "ScreenCycle.lnk"); }
+            try { using (Mutex.OpenExisting(Id)) return true; }
+            catch { return false; }
         }
 
-        public static string DesktopPath
+        private static void WaitGone(int ms)
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "ScreenCycle.lnk"); }
+            Stopwatch sw = Stopwatch.StartNew();
+            while (IsRunning() && sw.ElapsedMilliseconds < ms) Thread.Sleep(150);
         }
 
-        public static void Install(bool desktopToo)
+        internal static void Signal(string name)
         {
-            Apply(true, desktopToo);
-        }
-
-        /// <summary>Creates (or refreshes) the wanted shortcuts and removes the unwanted ones.</summary>
-        public static void Apply(bool startMenu, bool desktop)
-        {
-            if (startMenu || desktop)
-            {
-                Directory.CreateDirectory(AppConfig.DataDir);
-                try { IconFactory.WriteIco(IconPath); } catch (Exception ex) { Log.Warn("Icon: " + ex.Message); }
-            }
-            if (startMenu) Create(StartMenuPath); else Remove(StartMenuPath);
-            if (desktop) Create(DesktopPath); else Remove(DesktopPath);
-        }
-
-        private static void Remove(string lnk)
-        {
-            if (!File.Exists(lnk)) return;
-            File.Delete(lnk);
-            Log.Info("Shortcut removed: " + lnk);
-        }
-
-        private static void Create(string lnk)
-        {
-            Type t = Type.GetTypeFromProgID("WScript.Shell");
-            object shell = Activator.CreateInstance(t);
+            try { Native.AllowSetForegroundWindow(-1); } catch { }
             try
             {
-                object sc = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
-                Type st = sc.GetType();
-                st.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { Program.LauncherExe });
-                st.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { Program.LauncherArgs });
-                st.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { Program.AppDir });
-                st.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "Rotate apps and websites on this screen" });
-                st.InvokeMember("WindowStyle", BindingFlags.SetProperty, null, sc, new object[] { 7 });
-                string icon = Program.HostScript == null ? Application.ExecutablePath + ",0" : IconPath + ",0";
-                st.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { icon });
-                st.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
-                Marshal.FinalReleaseComObject(sc);
+                using (EventWaitHandle ev = EventWaitHandle.OpenExisting(name)) ev.Set();
             }
-            finally { Marshal.FinalReleaseComObject(shell); }
-            Log.Info("Shortcut created: " + lnk);
+            catch { }
+        }
+    }
+
+    internal static class Startup
+    {
+        private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private static string Name { get { return Program.Test ? "ScreenCycle-Test" : "ScreenCycle"; } }
+
+        public static void Set(bool on)
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
+                {
+                    if (on) k.SetValue(Name, Program.LaunchCommand + " --autostart");
+                    else if (k.GetValue(Name) != null) k.DeleteValue(Name, false);
+                }
+                Log.Info(on ? "Start with Windows on" : "Start with Windows off");
+            }
+            catch (Exception ex) { Log.Error("Could not update start with Windows: " + ex.Message); }
+        }
+
+        public static bool IsSet()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey))
+                {
+                    string v = k == null ? null : k.GetValue(Name) as string;
+                    return v != null && v.IndexOf(Program.Script, StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+            }
+            catch { return false; }
+        }
+
+        public static void Remove()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
+                    if (k.GetValue(Name) != null) k.DeleteValue(Name, false);
+            }
+            catch { }
         }
     }
 }
